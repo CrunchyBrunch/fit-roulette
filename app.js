@@ -2,7 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "1.6.3";
+  const APP_VERSION = "1.6.4";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
@@ -4774,7 +4774,11 @@
   function scrollResultIntoView() {
     const card = $("#outfitResult");
     if (!card || typeof card.scrollIntoView !== "function") return;
-    const run = () => card.scrollIntoView({ behavior: "smooth", block: "start" });
+    const run = () => {
+      const header = $(".app-header");
+      if (header) card.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 12}px`;
+      card.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
     if (typeof window.requestAnimationFrame === "function") {
       window.requestAnimationFrame(run);
     } else {
