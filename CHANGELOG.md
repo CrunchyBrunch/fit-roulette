@@ -1,5 +1,15 @@
 # Changelog
 
+## Fit Roulette v1.6.4 &mdash; Mobile Generate Repair
+
+- Corrected generated garment rows to allocate separate tile, flexible text and single-action columns. Layer/Belt dual actions share an explicit full-width action row.
+- Kept long garment and custom-color names contained without truncating saved text. Actions retain usable touch targets and keyboard behavior.
+- Measured the sticky header when scrolling to a result, so enlarged text and safe-area padding contribute to the offset.
+- Added synthetic rendered regression coverage at 320px, 359px, tablet and desktop in both themes and enlarged text. Physical iPhone Safari/installed-PWA acceptance remains required.
+- Documented SHA-bound, two-stage independent audit routing without changing standing release authority or optional JSON exports.
+
+App/cache `1.6.4`; schema `5`, storage/recovery keys, matching, generation selection, Insights and import/export contracts remain unchanged. Generation-lag profiling and brand adoption are separate work.
+
 ## Fit Roulette v1.6.3 &mdash; Interface Cohesion &amp; History Guardrails
 
 - Matched Manual Log and History Edit heading-focus treatment to pointer/keyboard entry, retaining announcements, dirty-exit decisions, and invoker focus restoration.
