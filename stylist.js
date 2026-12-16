@@ -402,11 +402,13 @@
       return {
         ...finished, signature, coreSignature, topId: itemAt(entry.t).id, midId: itemAt(entry.mid)?.id || "", shellId,
         clo: round(entry.full), baseClo: round(entry.base), formality: meanFormality(core, shellId),
-        score: entry.score - (worn === undefined ? 0 : 60 * Math.exp(-worn / 14)) - (context.quiet.has(coreSignature) ? 45 : 0)
+        score: entry.score - (worn === undefined ? 0 : 60 * Math.exp(-worn / 14))
       };
     }).filter(Boolean).sort((a, b) => b.score - a.score || (a.signature < b.signature ? -1 : 1));
     if (!outfits.length) return failure(overLimit ? "limits" : "rules", { notices });
-    return { outfits, notices, need, rule, considered, exact };
+    // Outfits you turned down stay away while anything else is left.
+    const welcome = outfits.filter((outfit) => !context.quiet.has(outfit.coreSignature));
+    return { outfits: welcome.length ? welcome : outfits, notices, need, rule, considered, exact };
   }
 
   function failure(code, detail = {}) {
@@ -653,15 +655,20 @@
     return features;
   }
 
+  // In points, at most 20 a piece, so taste can never outvote the weather.
+  // signals.js tests taste with this same limit.
+  const TASTE_LIMIT = 20;
   function tasteOf(items, weights, occasion) {
-    const features = tasteFeatures(items, occasion);
-    let total = 0;
-    for (const key in features) total += (weights[key] || 0) * features[key];
-    return Math.max(-30, Math.min(30, total));
+    return items.reduce((sum, item) => {
+      const features = tasteFeatures([item], occasion);
+      let points = 0;
+      for (const key in features) points += (weights[key] || 0) * features[key];
+      return sum + Math.max(-TASTE_LIMIT, Math.min(TASTE_LIMIT, points));
+    }, 0);
   }
 
   return {
-    OCCASIONS, needFor, needOf, rules, unfit, colorHarmony, itemHarmony, pick, next, alternatives, evaluate, assign,
+    OCCASIONS, TASTE_LIMIT, needFor, needOf, rules, unfit, colorHarmony, itemHarmony, pick, next, alternatives, evaluate, assign,
     tasteFeatures, tasteOf, historyIndex, localDay, pairKey, signatureOf, hash, beltMatch, sockMatch
   };
 });

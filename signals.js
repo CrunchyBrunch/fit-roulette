@@ -41,11 +41,15 @@
     if (text(event.occasion)) result.occasion = text(event.occasion, 20);
     if (ids(event.items).length) result.items = ids(event.items);
     if (ids(event.offered).length) result.offered = ids(event.offered, 12);
+    if (result.offered && Array.isArray(event.offeredScores) && event.offeredScores.length === result.offered.length) {
+      const scores = event.offeredScores.map((score) => number(score, -2000, 2000));
+      if (!scores.includes(null)) result.offeredScores = scores;
+    }
     if (REASONS.includes(event.reason)) result.reason = event.reason;
     if (text(event.out)) result.out = text(event.out, 120);
     if (text(event.in)) result.in = text(event.in, 120);
     if (text(event.ref)) result.ref = text(event.ref, 120);
-    for (const [key, low, high] of [["coldC", -90, 70], ["warmC", -90, 70], ["clo", 0, 5], ["place", 1, 500]]) {
+    for (const [key, low, high] of [["coldC", -90, 70], ["warmC", -90, 70], ["clo", 0, 5], ["place", 1, 500], ["score", -2000, 2000]]) {
       const value = number(event[key], low, high);
       if (value !== null) result[key] = value;
     }
@@ -71,7 +75,7 @@
     const taste = raw.taste;
     if (taste && typeof taste === "object") {
       const weights = Object.entries(taste.weights && typeof taste.weights === "object" ? taste.weights : {})
-        .filter(([key, value]) => key.length < 160 && typeof value === "number" && Number.isFinite(value)).slice(0, 1200).map(([key, value]) => [key, Math.max(-30, Math.min(30, value))]);
+        .filter(([key, value]) => key.length < 160 && typeof value === "number" && Number.isFinite(value)).slice(0, 1200).map(([key, value]) => [key, Math.max(-60, Math.min(60, value))]);
       state.taste = {
         choices: number(taste.choices, 0, 1e6) || 0, needed: MIN_CHOICES, tested: number(taste.tested, 0, 1e6) || 0, score: number(taste.score, -1e3, 1e3) || 0,
         standardRate: number(taste.standardRate, 0, 1) || 0, tasteRate: number(taste.tasteRate, 0, 1) || 0,
@@ -102,8 +106,9 @@
       return true;
     } catch (error) {
       try {
-        state.events = state.events.slice(-Math.floor(state.events.length / 2));
-        storage.setItem(KEY, JSON.stringify(state));
+        const events = state.events.slice(-Math.floor(state.events.length / 2));
+        storage.setItem(KEY, JSON.stringify({ ...state, events }));
+        state.events = events;
         return true;
       } catch (second) { return false; }
     }
@@ -183,11 +188,14 @@
       const outfit = items(event.items);
       const passed = event.type === "another" || (event.type === "reject" && ["dislike", "too_dressy", "too_casual"].includes(event.reason));
       const kept = event.type === "wear" && !(state.events[at + 1]?.type === "undo");
-      if ((passed || kept) && complete(outfit)) result.push({ kind: "verdict", at: event.at, occasion: event.occasion, yes: kept, options: [outfit] });
+      if ((passed || kept) && complete(outfit)) result.push({ kind: "verdict", at: event.at, occasion: event.occasion, yes: kept, options: [outfit], scores: [event.score ?? null] });
       if (event.type === "swap" && byId.has(event.in)) {
         const rest = outfit.filter((item) => item.id !== event.in);
-        const offered = (event.offered || []).filter((id) => id !== event.in && byId.has(id)).map((id) => [...rest, byId.get(id)]);
-        if (outfit.some((item) => item.id === event.in) && offered.length) result.push({ kind: "swap", at: event.at, occasion: event.occasion, options: [outfit, ...offered] });
+        const others = (event.offered || []).map((id, index) => ({ id, score: event.offeredScores?.[index] ?? null })).filter(({ id }) => id !== event.in && byId.has(id));
+        const own = event.offeredScores?.[(event.offered || []).indexOf(event.in)] ?? null;
+        if (outfit.some((item) => item.id === event.in) && others.length) {
+          result.push({ kind: "swap", at: event.at, occasion: event.occasion, options: [outfit, ...others.map(({ id }) => [...rest, byId.get(id)])], scores: [own, ...others.map(({ score }) => score)] });
+        }
       }
     });
     if (options.alternatives) closet.history.forEach((entry) => {
@@ -213,31 +221,42 @@
       return {
         kind: choice.kind, yes: choice.yes,
         options: choice.options.map((items) => ({
-          base: Math.max(-6, Math.min(6, standard(items, choice) / SCALE)),
-          features: Object.entries(Stylist.tasteFeatures(items, occasion)).map(([key, value]) => {
+          base: standard(items, choice) / SCALE,
+          pieces: items.map((item) => Object.entries(Stylist.tasteFeatures([item], occasion)).map(([key, value]) => {
             if (!index.has(key)) { index.set(key, keys.length); keys.push(key); }
             return [index.get(key), value];
-          })
-        }))
+          }))
+        })).map((option) => ({ ...option, features: option.pieces.flat() }))
       };
     });
     return { sets, keys };
   }
 
-  function utility(option, weights, trust) {
+  function utility(option, weights, trust, limited) {
     let total = option.base * trust;
-    if (weights) for (const [at, value] of option.features) total += weights[at] * value;
+    if (!weights) return total;
+    if (!limited) {
+      for (const [at, value] of option.features) total += weights[at] * value;
+      return total;
+    }
+    // Exactly what the picker will do: each piece is held to the same limit.
+    const limit = (Stylist.TASTE_LIMIT / SCALE) * trust;
+    for (const piece of option.pieces) {
+      let sum = 0;
+      for (const [at, value] of piece) sum += weights[at] * value;
+      total += Math.max(-limit, Math.min(limit, sum));
+    }
     return total;
   }
 
   // How likely the model thinks each possible answer was. Answer 0 is what
   // really happened.
-  function odds(set, weights, trust, lean) {
+  function odds(set, weights, trust, lean, limited = false) {
     if (set.kind === "verdict") {
-      const yes = 1 / (1 + Math.exp(-(lean + utility(set.options[0], weights, trust))));
+      const yes = 1 / (1 + Math.exp(-(lean + utility(set.options[0], weights, trust, limited))));
       return set.yes ? [yes, 1 - yes] : [1 - yes, yes];
     }
-    const values = set.options.map((option) => utility(option, weights, trust));
+    const values = set.options.map((option) => utility(option, weights, trust, limited));
     const top = Math.max(...values);
     const raw = values.map((value) => Math.exp(value - top));
     const sum = raw.reduce((total, value) => total + value, 0);
@@ -257,7 +276,10 @@
       const loss = sets.reduce((sum, set) => sum - Math.log(Math.max(1e-6, odds(set, null, trust, shifted)[0])), 0);
       if (loss < best.loss - 1e-9) best = { trust, lean: shifted, loss };
     });
-    return best;
+    // Taste is added on top of the standard score, so the taught picker always
+    // keeps some trust in it. This is the model that gets tested and used.
+    const held = Math.max(0.25, best.trust);
+    return { ...best, taught: { trust: held, lean: lean - held * middle } };
   }
 
   // Strong shrinkage keeps every weight near zero until the same preference
@@ -300,10 +322,10 @@
       if ((at - warmup) % 4 === 0) {
         const known = sets.slice(0, at);
         base = baseline(known);
-        weights = fit(known, keys, base, weights, weights ? 60 : 200);
+        weights = fit(known, keys, base.taught, weights, weights ? 60 : 200);
       }
       const plain = odds(sets[at], null, base.trust, base.lean);
-      const taught = odds(sets[at], weights, base.trust, base.lean);
+      const taught = odds(sets[at], weights, base.taught.trust, base.taught.lean, true);
       gains.push(Math.log(Math.max(1e-6, taught[0])) - Math.log(Math.max(1e-6, plain[0])));
       result.standardRate += right(plain);
       result.tasteRate += right(taught);
@@ -316,25 +338,34 @@
     result.score = spread > 0 ? Math.round((mean / (spread / Math.sqrt(gains.length))) * 100) / 100 : 0;
     result.active = result.score > 2.5 && result.tasteRate > result.standardRate;
     if (result.active) {
-      const learned = fit(sets, keys, baseline(sets), weights, 200);
-      result.weights = Object.fromEntries(keys.map((key, at) => [key, Math.round(learned[at] * SCALE * 100) / 100]).filter(([, value]) => Math.abs(value) > 0.1));
+      const { taught } = baseline(sets);
+      const learned = fit(sets, keys, taught, weights, 200);
+      // Into points on the standard scale, which keeps the tested ranking.
+      result.weights = Object.fromEntries(keys.map((key, at) => [key, Math.round((learned[at] * SCALE * 100) / taught.trust) / 100]).filter(([, value]) => Math.abs(value) > 0.1));
     }
     return result;
   }
 
   // The whole test in one call, for the page or for learn-worker.js. The
-  // standard picker judges each choice without history or weather, because
-  // neither says anything about taste.
+  // standard picker is judged on the score it really gave at the time, with
+  // that day's weather and wear history. Outfits you logged by hand have no
+  // such score, so every option in that set is scored the same plain way.
   function learnTaste({ choices: list, pairRelationships }) {
     const request = { wardrobe: [], history: [], pairRelationships, day: null, now: 0 };
-    return learn(list, (items, choice) => Stylist.evaluate({ ...request, occasion: choice.occasion }, items)?.score ?? -60);
+    return learn(list, (items, choice) => {
+      const known = choice.scores && !choice.scores.includes(null) ? choice.scores[choice.options.indexOf(items)] : null;
+      return known ?? Stylist.evaluate({ ...request, occasion: choice.occasion }, items)?.score ?? -60;
+    });
   }
 
-  // "Too warm" and "too cold" taps set a personal offset in clo. It moves
-  // slowly, needs three taps in one direction, and is tested the same way:
-  // does it predict the later taps better than no offset?
+  // "Too warm" and "too cold" taps set a personal offset in clo. Each day has
+  // one vote, so one odd morning changes nothing. It needs four days that
+  // mostly agree, and the earlier days must predict the later ones.
   function learnWarmth(state) {
-    const taps = state.events.filter((event) => event.type === "reject" && ["too_warm", "too_cold"].includes(event.reason)).map((event) => (event.reason === "too_warm" ? -1 : 1));
+    const days = new Map();
+    state.events.filter((event) => event.type === "reject" && ["too_warm", "too_cold"].includes(event.reason))
+      .forEach((event) => days.set(dayKey(event.at), (days.get(dayKey(event.at)) || 0) + (event.reason === "too_warm" ? -1 : 1)));
+    const taps = [...days.values()].map(Math.sign).filter(Boolean);
     const result = { taps: taps.length, shift: 0, active: false };
     if (taps.length < 4) return result;
     let right = 0;

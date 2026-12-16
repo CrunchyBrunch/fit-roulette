@@ -84,6 +84,11 @@ const has = (outfit, item) => outfit.items.some((entry) => entry.id === item.id)
     const locked = pick(closet, { lockedId: item.id }).outfits;
     assert(locked.length && locked.every((outfit) => has(outfit, item)), `Keeping a ${subtype} must hold in every outfit.`);
   }
+  const core = first[0].coreSignature;
+  const mainIds = core.split("|");
+  const rested = [{ id: "x", date: new Date(NOW - 86400000).toISOString(), itemIds: [first[0].sockId] }];
+  assert(pick(closet, { bannedCombos: [{ itemIds: mainIds }], history: rested }).outfits.every((outfit) => outfit.coreSignature !== core), "New socks cannot bring a banned outfit back.");
+  assert(pick(closet, { quiet: new Set([core]), history: rested }).outfits.every((outfit) => outfit.coreSignature !== core), "An outfit you turned down stays away.");
   const lighter = pick(closet, { limits: { maxClo: first[0].clo - 0.07 } }).outfits;
   assert(lighter.length && lighter.every((outfit) => outfit.clo < first[0].clo), "Too warm gives something lighter.");
   // Asking again changes the main pieces, not one sock.
@@ -119,6 +124,12 @@ const has = (outfit, item) => outfit.items.some((entry) => entry.id === item.id)
   const damaged = ContextEngine.normalizeCachedWeather({ ...cached, hourly: { ...cached.hourly, feelsC: ["warm"] } });
   assert(damaged && !damaged.hourly, "A damaged forecast is dropped without losing the reading.");
   assert(!/latitude|longitude|timezone/i.test(JSON.stringify(ContextEngine.normalizeCachedWeather({ ...cached, latitude: 1 }))));
+}
+
+// --- names that collide with built-in object keys ----------------------------
+for (const color of ["constructor", "__proto__", "toString", "Plum Smoke", "", null]) {
+  assert.doesNotThrow(() => Garments.hexFor(color), `A color named ${color} must not break the screen.`);
+  assert.match(require("../art.js").piece({ category: "top", subtype: "polo", primaryColor: color }), /^<svg/);
 }
 
 // --- warmth numbers ----------------------------------------------------------
