@@ -268,7 +268,8 @@ function verifyReport(report) {
 }
 
 async function verifyWidth(browser, baseUrl, width, colorScheme) {
-  const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme });
+  // Layout only. Reduced motion skips waiting for each sheet to slide in.
+  const context = await browser.newContext({ viewport: { width, height: 800 }, colorScheme, reducedMotion: "reduce" });
   const page = await context.newPage();
   const browserIssues = [];
   page.on("console", (message) => {
