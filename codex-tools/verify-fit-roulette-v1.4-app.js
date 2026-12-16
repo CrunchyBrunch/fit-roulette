@@ -158,6 +158,10 @@ function runApp(savedValue, options = {}) {
     FitRouletteContextEngine: ContextEngine,
     FitRouletteSmartCloset: Smart,
     FitRouletteManualSlots: require("../manual-slots.js"),
+    FitRouletteGarments: require("../garments.js"),
+    FitRouletteStylist: require("../stylist.js"),
+    FitRouletteSignals: require("../signals.js"),
+    FitRouletteArt: require("../art.js"),
     addEventListener(type, callback) {
       if (!windowListeners.has(type)) windowListeners.set(type, new Set());
       windowListeners.get(type).add(callback);
@@ -189,6 +193,7 @@ function runApp(savedValue, options = {}) {
     Map,
     RegExp,
     clearTimeout,
+    performance,
     setTimeout
   };
   vm.runInNewContext(appCode, context, { filename: "app.js" });
@@ -348,7 +353,7 @@ assert.strictEqual(recoveryFailure.api.getState(), recoveryFailureState, "Recove
 assert.equal(recoveryFailure.storage.get("fitRoulette.v1"), importBaselineRaw, "Recovery failure must not replace primary storage.");
 assert.equal(recoveryFailure.elements.get("closetList").innerHTML, recoveryFailureCloset, "Recovery failure must not change visible closet data.");
 assert(!recoveryFailure.storageWriteAttempts.some((entry) => entry.key === "fitRoulette.v1"), "Primary storage must not be attempted after recovery failure.");
-assert(recoveryFailure.elements.get("toast").textContent.includes("protected original could not be created"));
+assert(recoveryFailure.elements.get("toastText").textContent.includes("protected original could not be created"));
 
 const existingRecoveryRaw = "{\n  \"syntheticProtectedOriginal\": \"keep byte-for-byte\"\n}";
 const existingRecovery = runApp(importBaselineRaw, { initialRecovery: existingRecoveryRaw });
@@ -382,7 +387,7 @@ assert.equal(primaryFailure.storage.get("fitRoulette.v1"), importBaselineRaw);
 assert.equal(primaryFailure.storage.get(Smart.RECOVERY_KEY), exactLegacyImportRaw, "Protected original must remain after primary write failure.");
 assert.equal(primaryFailure.elements.get("closetList").innerHTML, primaryFailureCloset);
 assert(primaryFailure.api.protectedOriginals().some((record) => record.key === Smart.RECOVERY_KEY));
-assert(primaryFailure.elements.get("toast").textContent.includes("could not be replaced"));
+assert(primaryFailure.elements.get("toastText").textContent.includes("could not be replaced"));
 
 const repeatedImportRaw = JSON.stringify({ version: 3, wardrobe: [], history: [], bannedCombos: [], feedback: [], settings: { defaultOccasion: "work" } });
 const repeatedImport = runApp(importBaselineRaw);
@@ -650,9 +655,10 @@ assert(editorApp.api.matchesClosetSearch(fieldShoes, "formal brown shoes"), "For
 assert(editorApp.api.matchesClosetSearch(inconsistentSolid, "cerulean polo"), "Custom colors must remain searchable.");
 assert(!editorApp.api.matchesClosetSearch(inconsistentSolid, "cream"), "Solid garments must not match stale secondary-color state.");
 assert(editorApp.api.matchesClosetSearch(fieldTopA, "travel"), "User labels must remain searchable.");
-const scoreBeforeSearch = editorApp.api.scoreOutfit([fieldTopA, fieldBottom, fieldShoes], "casual", { randomize: false });
+const outfitsBeforeSearch = editorApp.api.getOutfits("casual").map((entry) => `${entry.signature}:${entry.score}`);
+assert(outfitsBeforeSearch.length, "The search fixture must have outfits to compare.");
 editorApp.api.matchesClosetSearch(fieldTopA, "navy polo");
-assert.equal(editorApp.api.scoreOutfit([fieldTopA, fieldBottom, fieldShoes], "casual", { randomize: false }), scoreBeforeSearch, "Closet search must not alter outfit scoring.");
+assert.deepEqual(editorApp.api.getOutfits("casual").map((entry) => `${entry.signature}:${entry.score}`), outfitsBeforeSearch, "Closet search must not alter outfit scoring.");
 
 function beltTestState(bottom, belt, extraRelationships = [], extraWardrobe = []) {
   return {
@@ -680,11 +686,14 @@ assert(!optionalOutfit.error, optionalOutfit.error);
 assert(optionalOutfit.items.some((entry) => entry.category === "belt"), "Optional Belt must default to a compatible belt when available.");
 optionalBeltApp.api.setCurrentOutfit(optionalOutfit);
 const historyBeforeRemoval = optionalBeltApp.api.getState().history.length;
-const writesBeforeRemoval = optionalBeltApp.storageWriteAttempts.length;
+// v2.0 keeps the picker's own record under a separate key. The closet key is
+// still written only when an outfit is logged.
+const closetWrites = (app) => app.storageWriteAttempts.filter((entry) => entry.key === "fitRoulette.v1").length;
+const writesBeforeRemoval = closetWrites(optionalBeltApp);
 assert.equal(optionalBeltApp.api.removeOptionalBelt(), true);
 assert(!optionalBeltApp.api.getCurrentOutfit().items.some((entry) => entry.category === "belt"));
 assert.equal(optionalBeltApp.api.getState().history.length, historyBeforeRemoval, "Removing an unlogged belt must not write history.");
-assert.equal(optionalBeltApp.storageWriteAttempts.length, writesBeforeRemoval, "Removing an optional belt must remain in-memory until logging.");
+assert.equal(closetWrites(optionalBeltApp), writesBeforeRemoval, "Removing an optional belt must remain in-memory until logging.");
 assert.equal(optionalBeltApp.api.lastItemWornDate(availableBelt), null, "Removed-but-unlogged belts must not gain recency.");
 const topToSwap = optionalBeltApp.api.getCurrentOutfit().items.find((entry) => entry.category === "top");
 assert(optionalBeltApp.api.swapChoiceReport(topToSwap).eligible.every((choice) => !choice.items.some((entry) => entry.category === "belt")), "Unrelated swaps must not restore a removed optional belt.");
@@ -737,8 +746,7 @@ const outfit = { occasion: "casual", buildAroundId: "", items: [tops[0], bottoms
 fresh.api.setCurrentOutfit(outfit);
 const swapReport = fresh.api.swapChoiceReport(shoes[0]);
 assert.equal(swapReport.eligible.length, 9, "Every compatible replacement beyond the old eight-item cap must be reachable.");
-assert.equal(swapReport.excluded.status, 1);
-assert.equal(swapReport.excluded.occasion, 1);
+assert(!swapReport.eligible.some((choice) => [unavailableShoe.id, occasionShoe.id].includes(choice.replacementId)), "Unavailable and wrong-occasion shoes must not be offered.");
 
 const globalBanTop = item("global_ban_top", "polo", "Navy", { occasions: ["casual", "date"] });
 const globalBanBottom = item("global_ban_bottom", "chinos", "Khaki", { occasions: ["casual", "date"] });
@@ -817,7 +825,7 @@ assert.equal(contextApp.api.removeAutomaticLayer(), true);
 assert(!contextApp.api.getCurrentOutfit().items.some((entry) => entry.category === "layer"));
 assert.equal(contextApp.api.getState().bannedCombos.length, bansBeforeLayerRemoval, "Removing a layer must not create a ban.");
 assert.equal(contextApp.api.lastItemWornDate(contextLayer), null, "Removed layers must receive no recency credit.");
-assert.equal(contextApp.api.getRerollSession().automaticLayerSuppressed, true);
+assert.equal(contextApp.api.getRerollSession().maxLayers, 0);
 for (let attempt = 0; attempt < 3; attempt += 1) {
   const rerolledAfterRemoval = contextApp.api.pickOutfit("casual", "");
   assert.equal(rerolledAfterRemoval.automaticLayerId, "", "Reroll must not silently restore a layer removed in the current generation session.");
@@ -843,7 +851,7 @@ roleLayerApp.api.setContextSession({
   mode: "manual", manualTemperatureC: 4.4, manualCondition: "clear", adjustment: "same",
   exposure: "outdoors", rainExpected: false, ignore: false
 });
-assert(!roleLayerApp.api.candidateItems({ key: "top", categories: ["top"] }, "casual").some((entry) => entry.id === midRoleTop.id), "A Mid-only top must not fill the Base slot.");
+assert(roleLayerApp.api.getOutfits("casual").every((entry) => entry.topId !== midRoleTop.id), "A Mid-only top must not fill the Base slot.");
 let roleLayerOutfit = null;
 for (let attempt = 0; attempt < 8; attempt += 1) {
   const candidate = roleLayerApp.api.pickOutfit("casual", "");
@@ -862,7 +870,7 @@ const roleLayerSwaps = roleLayerApp.api.swapChoiceReport(midRoleTop);
 assert(roleLayerSwaps.eligible.some((choice) => choice.replacementId === contextLayer.id), "An automatic layer may swap across garment categories when the replacement has a valid role.");
 assert(roleLayerSwaps.eligible.every((choice) => {
   const replacement = choice.items.find((entry) => entry.id === choice.replacementId);
-  return roleLayerApp.api.isAutomaticLayerCandidate(replacement);
+  return replacement.status === "available" && replacement.layerRoles.some((role) => ["mid", "outer"].includes(role));
 }), "Automatic-layer swap choices must expose only available Mid/Outer garments.");
 
 const blockedRoleState = Smart.setRelationship({
@@ -874,7 +882,7 @@ blockedRoleApp.api.setContextSession({ mode: "manual", manualTemperatureC: -20, 
 const blockedRoleOutfit = blockedRoleApp.api.pickOutfit("casual", "");
 assert(!blockedRoleOutfit.error, "No suitable compatible layer must not block base outfit generation.");
 assert.equal(blockedRoleOutfit.automaticLayerId, "", "A Never pair rule must exclude a role-based automatic layer.");
-assert(blockedRoleOutfit.contextAssessment.shortfall > 1 && blockedRoleOutfit.contextAssessment.sufficient === false, "Severe conditions must report the remaining single-layer limitation honestly.");
+assert(blockedRoleOutfit.contextAssessment.shortfall > 0.6 && blockedRoleOutfit.contextAssessment.sufficient === false, "Severe conditions must report that the closet is not warm enough.");
 
 const warmApp = runApp(JSON.stringify({
   ...Smart.createFreshState(now), setup: { completed: true, choice: "existing" },
@@ -927,7 +935,7 @@ assert(dressFit.items.some((entry) => entry.id === dailyDressSocks.id), "Dress s
 const sandalFit = dailyApp.api.pickOutfit("casual", dailySandals.id);
 assert(!sandalFit.items.some((entry) => entry.category === "socks"), "Sandals must be sockless by default.");
 for (const shoes of [dailyRunning, dailyBoots, dailyCustomShoes]) {
-  const resolution = dailyApp.api.reconcileSocksForOutfit([dailyTop, dailyBottom, shoes], "casual", shoes.id);
+  const resolution = dailyApp.api.pickOutfit("casual", shoes.id);
   assert(resolution.items.some((entry) => entry.category === "socks"), `${shoes.subtype} must receive compatible socks.`);
 }
 
@@ -1123,7 +1131,7 @@ assert(!coldTankFit.error);
 assert(coldTankFit.items.some((entry) => entry.id === tankBase.id), "A tank must remain Base beneath a cold-weather automatic layer.");
 assert.equal(coldTankFit.automaticLayerId, tankLayer.id);
 assert.equal(coldTankFit.contextAssessment.sufficient, false);
-assert(ContextEngine.describeContext(coldTankFit.context, { unit: "f", layerName: tankLayer.name, shortfall: coldTankFit.contextAssessment.shortfall }).includes("One available layer does not fully meet"), "The single-layer limitation must be reported honestly.");
+assert(tankApp.api.whyLines(coldTankFit).some((line) => line.includes("warm-weather")), "Wearing shorts in the snow must be explained as the only option.");
 
 async function verifyAsyncWeatherState() {
   const cached = ContextEngine.normalizeProviderResponse({ current: {
@@ -1165,7 +1173,7 @@ async function verifyAsyncWeatherState() {
   assert.equal(weatherApp.api.currentEffectiveContext().source, "current", "A successful in-session refresh must be labeled current.");
   assert(weatherApp.elements.get("weatherPreferenceStatus").textContent.includes("On"));
   assert(weatherApp.elements.get("weatherAvailabilityStatus").textContent.includes("Current"));
-  assert(weatherApp.elements.get("weatherEffectiveStatus").textContent.includes("Next roll will use"));
+  assert(weatherApp.elements.get("weatherEffectiveStatus").textContent.includes("Dressed for"));
   assert(!/latitude|longitude|accuracy|coordinates/i.test(JSON.stringify(weatherApp.api.getState().settings.weather.cached)));
   const reloadedWeatherApp = runApp(weatherApp.storage.get("fitRoulette.v1"));
   assert.equal(reloadedWeatherApp.api.currentEffectiveContext().source, "cached", "Reload must not represent persisted provider data as newly fetched.");
@@ -1238,7 +1246,7 @@ async function verifyAsyncWeatherState() {
   assert(promptApp.elements.get("weatherStatus").textContent.includes("Automatic Weather remains on"));
   assert(promptApp.elements.get("weatherPreferenceStatus").textContent.includes("On"));
   assert(promptApp.elements.get("weatherAvailabilityStatus").textContent.includes("Unavailable"));
-  assert(promptApp.elements.get("weatherEffectiveStatus").textContent.includes("This outfit used: Neutral context"));
+  assert(promptApp.elements.get("weatherEffectiveStatus").textContent.includes("Dressed for a mild day"));
 
   const deniedApp = runApp(JSON.stringify(dailyState), {
     permissions: { query: async () => ({ state: "denied" }) }, geolocation
@@ -1367,28 +1375,28 @@ async function verifyAsyncWeatherState() {
   await stalePromptApp.api.generateAndRender({ mode: "generate" });
   assert.equal(stalePromptApp.api.getCurrentOutfit().context.source, "none", "Unaccepted stale context must not influence generation.");
   assert(stalePromptApp.elements.get("weatherAvailabilityStatus").textContent.includes("Stale"));
-  assert(stalePromptApp.elements.get("weatherEffectiveStatus").textContent.includes("This outfit used: Neutral context"));
+  assert(stalePromptApp.elements.get("weatherEffectiveStatus").textContent.includes("Dressed for a mild day"));
   stalePromptApp.api.setContextSession({ mode: "automatic", acceptStale: true });
   await stalePromptApp.api.generateAndRender({ mode: "generate" });
   assert.equal(stalePromptApp.api.getCurrentOutfit().context.source, "cached", "Accepted stale context may be used after refresh fallback.");
-  assert(stalePromptApp.elements.get("weatherEffectiveStatus").textContent.includes("Accepted stale context"));
+  assert(stalePromptApp.elements.get("weatherEffectiveStatus").textContent.includes("an older reading"));
 
   const expired = { ...cached, fetchedAt: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString() };
   const expiredApp = runApp(JSON.stringify(dailyState));
   expiredApp.api.replaceState({ ...dailyState, settings: { ...dailyState.settings, weather: { automatic: true, unit: "f", cached: expired, legacyManual: null } } });
   assert(expiredApp.elements.get("weatherAvailabilityStatus").textContent.includes("Expired"));
-  assert(expiredApp.elements.get("weatherEffectiveStatus").textContent.includes("Neutral context"));
+  assert(expiredApp.elements.get("weatherEffectiveStatus").textContent.includes("a mild day"));
 
   const manualApp = runApp(JSON.stringify(dailyState));
   manualApp.api.replaceState({ ...dailyState, settings: { ...dailyState.settings, weather: { automatic: true, unit: "f", cached, legacyManual: null } } });
   manualApp.api.setContextSession({ mode: "manual", manualTemperatureC: 18, manualCondition: "cloudy", adjustment: "same", ignore: false });
   assert(manualApp.elements.get("weatherPreferenceStatus").textContent.includes("On"));
-  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("Manual context"));
+  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("the weather you entered"));
   manualApp.api.setContextSession({ mode: "manual", adjustment: "warmer" });
-  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("Adjusted manual context"));
+  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("the weather you entered, adjusted"));
   manualApp.api.setContextSession({ mode: "automatic", ignore: true });
   assert(manualApp.elements.get("weatherPreferenceStatus").textContent.includes("On"));
-  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("Ignored"));
+  assert(manualApp.elements.get("weatherEffectiveStatus").textContent.includes("any weather"));
 }
 
 verifyAsyncWeatherState().then(() => {

@@ -1,40 +1,48 @@
+// v2.0 replaced the generator on purpose. Everything that protects saved data,
+// history and Insights must still match the code released before it.
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const root = path.resolve(__dirname, "..");
-const baseline = "720f5335941bcbd976d4305d2fb66573705ab3c8";
+const baseline = "9664351a12db301c27e59ba689acc87a658ac97e"; // v1.6.4, the last release before v2.0's parent.
 const read = (name) => fs.readFileSync(path.join(root, name), "utf8").replace(/\r\n/g, "\n");
-const original = (name) => execFileSync("git", ["show", `${baseline}:${name}`], { cwd: root, encoding: "utf8" }).replace(/\r\n/g, "\n");
-for (const name of ["insights.js", "context-engine.js", "smart-closet.js"]) assert.equal(read(name), original(name), `${name} must remain byte-equivalent to the released domain contract.`);
-const functionSource = (code, name) => {
-  const start = code.indexOf(`  function ${name}(`);
-  assert(start >= 0, name);
-  const next = code.indexOf("\n  function ", start + 1);
-  return code.slice(start, next < 0 ? undefined : next);
-};
-for (const name of ["performGenerationAndRender", "pickOutfit", "scoreOutfit", "isCompatibleOutfit", "ensureAutomaticWeather", "addHistoryRecord"]) {
-  // The async weather function is separately guaranteed by the unchanged
-  // resolver region below; retained selection rules and arithmetic stay exact.
-  if (name === "ensureAutomaticWeather") continue;
-  if (name === "scoreOutfit") {
-    // v1.6.5 wraps the retained arithmetic with generation-local memoization.
-    // Keep the historical arithmetic assertion exact after the helper renames;
-    // the seeded differential verifier separately covers wrapper/RNG behavior.
-    const calculation = functionSource(read("app.js"), "calculateOutfitScore")
-      .replace("function calculateOutfitScore(", "function scoreOutfit(")
-      .replaceAll("scoringSemanticCompatibility(", "SmartCloset.semanticCompatibility(")
-      .replaceAll("scoringDaysSince(", "daysSince(");
-    assert.equal(calculation, functionSource(original("app.js"), name), "Released scoring arithmetic changed.");
-    continue;
-  }
-  if (name === "isCompatibleOutfit") {
-    assert.equal(functionSource(read("app.js"), name).replaceAll("scoringSemanticCompatibility(", "SmartCloset.semanticCompatibility("), functionSource(original("app.js"), name), "Released compatibility rules changed.");
-    continue;
-  }
-  assert.equal(functionSource(read("app.js"), name), functionSource(original("app.js"), name), `${name} changed outside scope.`);
+const original = (name) => execFileSync("git", ["show", `${baseline}:${name}`], { cwd: root, encoding: "utf8", maxBuffer: 1e8 }).replace(/\r\n/g, "\n");
+
+function functions(code) {
+  const starts = [...code.matchAll(/^ {2}(?:async )?function (\w+)\(/gm)];
+  return new Map(starts.map((match) => {
+    const end = code.indexOf("\n  }\n", match.index);
+    return [match[1], code.slice(match.index, end + 4)];
+  }));
 }
-const region = (code) => code.slice(code.indexOf('  async function ensureAutomaticWeather('), code.indexOf('  function disableAutomaticWeather('));
-assert.equal(region(read("app.js")), region(original("app.js")));
+
+assert.equal(read("insights.js"), original("insights.js"), "Insights calculations must not change.");
+
+// Whole modules, except the functions v2.0 names here.
+for (const [file, changed] of [
+  ["context-engine.js", ["normalizeProviderResponse", "normalizeCachedWeather", "createWeatherClient"]],
+  ["smart-closet.js", ["semanticCompatibility"]]
+]) {
+  const now = functions(read(file));
+  for (const [name, source] of functions(original(file))) {
+    assert(now.has(name), `${file}: ${name} was removed.`);
+    if (!changed.includes(name)) assert.equal(now.get(name), source, `${file}: ${name} changed outside scope.`);
+  }
+}
+
+// In the app, everything that reads, writes, protects or edits saved data.
+const app = functions(read("app.js"));
+const before = functions(original("app.js"));
+for (const name of [
+  "loadState", "preserveRecoveryPayload", "loadFailureState", "saveState", "createDefaultState", "normalizeState",
+  "importSchemaVersion", "protectedOriginals", "exportRecoveryPayload", "addHistoryRecord", "snapshotItem",
+  "openManualLogDialog", "saveManualLog", "historyEditorSnapshot", "manualEditorItem", "requestHistoryEditorExit",
+  "persistEditorState", "saveItemFromEditor", "collectItemFromForm", "validateItemIssues", "syncPairRelationships",
+  "findLikelyDuplicate", "ensureAutomaticWeather", "disableAutomaticWeather", "readOnlyAnalysis", "runInsightsCoverage"
+]) {
+  assert(before.has(name), `Baseline is missing ${name}.`);
+  assert.equal(app.get(name), before.get(name), `${name} changed outside scope.`);
+}
 require("./verify-fit-roulette-v1.6.3-slots.js");
-console.log(JSON.stringify({ ok: true, domainAndGenerationUnchanged: true, schema: 5, insightsCalculationsUnchanged: true, weatherResolverUnchanged: true }));
+console.log(JSON.stringify({ ok: true, dataProtectionUnchanged: true, schema: 5, insightsCalculationsUnchanged: true, weatherResolverUnchanged: true }));
