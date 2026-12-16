@@ -1,5 +1,33 @@
 # Changelog
 
+## Fit Roulette v2.0.0 &mdash; Ready When You Open It
+
+**Today**
+- One outfit is on screen when the app opens, with no tap and no network. It stays the same until you change it, the day changes, or new weather makes it wrong.
+- The outfit is drawn as worn, in each piece's saved type, color and pattern.
+- "Wear it" logs it once and can be undone. Six one-tap reasons replace it: too warm, too cold, in the wash, too dressy, too casual, don't like it.
+- Swipe for another outfit and swipe back. Tap a piece to keep, swap, wash or leave it out.
+
+**Picker**
+- Rebuilt. It scores every combination instead of sampling at random, uses the rest of the day's forecast, and wears up to three layers.
+- Hard rules: no shorts in the cold, no sweater with a hoodie, and rain-avoid pieces stay home in the rain unless that slot has nothing else. The app says when that happens.
+- Belts and socks are chosen last and no longer pick your shoes. This was the cause of the repeated brown sneakers.
+- See [PICKER.md](PICKER.md) for sources, the year-long simulation and known limits.
+
+**Record, learning and backups**
+- The app records what it showed and what you tapped, on this device, under its own key.
+- Learned taste switches on only after it beats the standard picker on your own past choices.
+- Reminders to back up, and backups now include the picker's record. Installed iPhone apps use the share sheet.
+
+**Interface**
+- Three tabs. Settings moved to the header and Insights sits beside History.
+- New light and dark themes, sheets, closet grid, laundry shelf and color picker.
+
+**Fixed**
+- Closing Add Item and "Continue Editing" return focus in Safari-based browsers. This was the known Windows WebKit failure.
+
+Schema stays `5`. Storage keys, recovery originals, import rules, history records and Insights calculations are unchanged. The reroll counter, "Reset viewed fits" and the generated-outfit score cache from v1.6.5 are gone with the old generator. Physical iPhone and installed-app checks are still open.
+
 ## Fit Roulette v1.6.5 &mdash; Generation Scoring Cache
 
 - Reuse deterministic outfit scores and recency ages within synchronous candidate-pool construction. Discard caches when construction finishes, including failures.

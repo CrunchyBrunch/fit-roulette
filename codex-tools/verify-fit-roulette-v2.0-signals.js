@@ -71,6 +71,13 @@ const memory = (initial = {}) => {
   assert.equal(due({ backupSnoozedAt: new Date(now - 2 * DAY).toISOString() }, closet(20, 10)), false, "Later means later.");
 }
 
+{
+  const state = Signals.fresh();
+  Signals.record(state, { type: "reject", reason: "dislike", items: ["top", "jeans", "shoe", "sock"], at: new Date(now - DAY).toISOString() });
+  Signals.record(state, { type: "reject", reason: "dislike", items: ["old"], at: new Date(now - 31 * DAY).toISOString() });
+  assert.deepEqual([...Signals.quietOutfits(state, now, (id) => id !== "sock")], ["jeans|shoe|top"], "A disliked outfit is remembered by its main pieces, for a month.");
+}
+
 // --- what counts as a choice ---------------------------------------------------
 {
   const item = (id, category, subtype) => ({ id, category, subtype, primaryColor: "navy", pattern: "solid", formality: 2, layerRoles: category === "top" ? ["base"] : [], occasions: ["casual"], status: "available" });

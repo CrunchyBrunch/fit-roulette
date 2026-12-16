@@ -93,6 +93,10 @@ async function dailyFlow(browser, url, engine) {
   const disliked = await outfit(page);
   await page.locator('[data-reason="dislike"]').click();
   assert.notDeepEqual((await outfit(page)).ids, disliked.ids);
+  // "You won't see it for a month" must be true whatever the socks.
+  const main = (ids) => page.evaluate((list) => list.map((id) => window.__fitRouletteTest.getState().wardrobe.find((item) => item.id === id)).filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category)).map((item) => item.id).sort().join("|"), ids);
+  const gone = await main(disliked.ids);
+  assert.equal(await page.evaluate((core) => { const list = window.__fitRouletteTest.getOutfits("casual").slice(0, 40); return list.some((entry) => entry.coreSignature === core); }, gone), false, "A disliked outfit stays away.");
   assert.equal(await closetBytes(page), untouched, "Trying outfits writes nothing to the closet or its history.");
 
   // In the wash: tap the reason, then the piece. Everything else stays.
@@ -161,9 +165,9 @@ async function dailyFlow(browser, url, engine) {
   assert.equal(await page.evaluate(() => window.__locationRequests), 0);
   assert.deepEqual(page.issues, []);
 
-  // Tomorrow is a new day, with new clothes.
+  // Tomorrow is a new day, with new clothes, even if the app never closed.
   await page.clock.setFixedTime(at(8, 1));
-  await page.reload({ waitUntil: "load" });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const tomorrow = await outfit(page);
   assert.equal(await page.locator("#logBtn").isVisible(), true);
   assert(!tomorrow.ids.includes(worn.top), "Yesterday's top rests.");
@@ -256,6 +260,39 @@ async function backupFlow(browser, url) {
   await full.context().close();
 }
 
+// The taste test runs in a worker, reports honestly, and never blocks the page.
+async function learningFlow(browser, url) {
+  const now = at(8);
+  const page = await open(browser, url, { state: closet(now, forecast(now, 8)), now });
+  const result = await page.evaluate(async () => {
+    const api = window.__fitRouletteTest;
+    const signals = api.getSignals();
+    const outfits = api.getOutfits("casual");
+    // Someone who likes one color on top and passes on the rest.
+    const start = Date.now() - 60 * 86400000;
+    for (let index = 0; index < 120; index += 1) {
+      const outfit = outfits[(index * 7) % outfits.length];
+      const liked = /navy|black/.test(outfit.items.find((item) => item.id === outfit.topId).primaryColor);
+      signals.events.push({ at: new Date(start + index * 3600000).toISOString(), type: liked ? "wear" : "reject", ...(liked ? {} : { reason: "dislike" }), occasion: "casual", items: outfit.items.map((item) => item.id) });
+    }
+    const before = api.getOutfits("casual")[0].score;
+    const started = performance.now();
+    api.relearn();
+    const blockedFor = performance.now() - started;
+    for (let wait = 0; wait < 200 && !signals.taste; wait += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    return { taste: signals.taste, blockedFor, changed: api.getOutfits("casual")[0].score !== before, stored: JSON.parse(localStorage.getItem("fitRoulette.signals.v1")).taste?.active };
+  });
+  assert.equal(result.taste?.choices, 120, "The worker must answer.");
+  assert.equal(result.taste.active, true, "A preference this clear must pass the test.");
+  assert(result.taste.tasteRate > result.taste.standardRate);
+  assert(result.blockedFor < 400, `Learning blocked the page for ${Math.round(result.blockedFor)}ms.`);
+  assert(result.changed && result.stored, "What was learned is stored and used for the next pick.");
+  await page.locator('.tab-button[data-screen="settings"]').click();
+  assert.match(await page.locator("#pickerPanel").innerText(), /On\. In tests on your own choices it was right \d+% of the time/);
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
 async function freshStart(browser, url) {
   const page = await open(browser, url, { state: null });
   assert.match(await page.locator(".stage-empty").innerText(), /Start with your clothes/);
@@ -312,6 +349,7 @@ async function accessibility(browser, url) {
       if (name === "chromium") {
         await weatherFlow(browser, url);
         await backupFlow(browser, url);
+        await learningFlow(browser, url);
         await accessibility(browser, url);
       }
     }

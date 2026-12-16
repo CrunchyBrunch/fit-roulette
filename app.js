@@ -467,11 +467,12 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
+        startNewDay();
         ensureAutomaticWeather("visible-resume");
         renderInsights();
       }
     });
-    window.addEventListener("pageshow", () => ensureAutomaticWeather("pageshow"));
+    window.addEventListener("pageshow", () => { startNewDay(); ensureAutomaticWeather("pageshow"); });
     window.addEventListener("online", () => ensureAutomaticWeather("online"));
     window.addEventListener("popstate", handleEditorNavigation);
   }
@@ -976,6 +977,7 @@
   // The Today screen. One outfit, drawn in its real colors, with its pieces
   // named beside it.
   function renderResult(options = {}) {
+    $("#occasionTitle").textContent = OCCASIONS[$("#occasionSelect").value]?.label || "Today";
     renderWeatherStateCommunication(
       appState.settings.weather,
       ContextEngine.weatherFreshness(appState.settings.weather.cached, weatherNow()),
@@ -1865,6 +1867,10 @@
     } else {
       document.documentElement.dataset.theme = resolvedTheme;
     }
+    // The browser bar follows a chosen theme, not only the system one.
+    $$('meta[name="theme-color"]').forEach((meta, at) => {
+      meta.content = { light: "#f4f4f1", dark: "#101113" }[resolvedTheme] || ["#f4f4f1", "#101113"][at];
+    });
   }
 
   function renderWeatherControls() {
@@ -1897,7 +1903,7 @@
       const label = freshness === "fresh"
         ? (weatherSessionFetchedAt === weather.cached.fetchedAt ? "Current" : "Cached current")
         : (freshness === "stale" ? "Stale cached" : "Expired cached");
-      status = `${label}; fetched ${formatContextTime(weather.cached.fetchedAt)}. ${freshness === "expired" ? "It will not affect generation." : ""}`.trim();
+      status = freshness === "expired" ? `${label}; fetched ${formatContextTime(weather.cached.fetchedAt)}. It will not affect generation.` : `Updated ${formatContextTime(weather.cached.fetchedAt)}.`;
     } else if (!status && locationPermission === "denied") status = "Location is denied. Manual context remains available.";
     else if (!status && locationPermission === "unavailable") status = "Location is unavailable. Manual context remains available.";
     else if (!status) status = "No location request has been made.";
@@ -3405,6 +3411,24 @@
     return count / recent.length >= 0.7 && OCCASION_ORDER.includes(best) ? best : fallback;
   }
 
+  // An installed app can sleep for days and wake on yesterday's screen.
+  function startNewDay() {
+    if (!signals.today || signals.today.date === dateOnly(new Date())) return false;
+    currentOutfit = null;
+    resultState = "empty";
+    logInProgress = false;
+    washMode = false;
+    trail = [];
+    trailAt = -1;
+    rerollSession = createRerollSession();
+    contextSession = createContextSession();
+    $("#buildAroundCategorySelect").value = "";
+    renderBuildAroundOptions({ selectedItemId: "", categoryId: "" });
+    if ($("#screen-generate").classList.contains("is-active")) $("#screenEyebrow").textContent = todayLabel();
+    renderAll();
+    return true;
+  }
+
   function currentDay() {
     return ContextEngine.deriveDay({ context: currentEffectiveContext(), cachedWeather: appState.settings.weather.cached, now: weatherNow() });
   }
@@ -3416,7 +3440,7 @@
       wardrobe: appState.wardrobe, history: appState.history, pairRelationships: appState.pairRelationships, bannedCombos: appState.bannedCombos,
       occasion: occasionId, lockedId: buildAroundId, day: currentDay(), now: Date.now(),
       warmthShift: today.warmthShift + (signals.warmth?.shift || 0), formalityShift: today.formalityShift,
-      quiet: Signals.quietOutfits(signals, Date.now()),
+      quiet: Signals.quietOutfits(signals, Date.now(), (id) => ["top", "layer", "bottom", "shoes"].includes(findItem(id)?.category)),
       taste: signals.taste?.active ? { weights: signals.taste.weights } : null,
       legacyPair: legacy ? (a, b) => SmartCloset.legacyPair(a, b).score : null,
       legacyBlocked: legacy ? (a, b) => SmartCloset.legacyPair(a, b).blocked : null
@@ -3849,6 +3873,7 @@
     resultState = "logged";
     justLogged = true;
     loggedAt = performance.now();
+    $("#toast").hidden = true;
     renderAll();
     justLogged = false;
     askToKeepStorage();
@@ -3881,10 +3906,12 @@
 
   function banOutfit(outfit) {
     const itemIds = outfit.items.map((item) => item.id).sort();
-    const key = comboKey(itemIds);
+    // Ban the main pieces together, so new socks cannot bring the outfit back.
+    const mainIds = outfit.items.filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category)).map((item) => item.id).sort();
+    const key = comboKey(mainIds);
     let bannedCombo = appState.bannedCombos.find((combo) => comboKey(combo.itemIds) === key);
     if (!bannedCombo) {
-      bannedCombo = { id: uid("ban"), itemIds, createdAt: new Date().toISOString() };
+      bannedCombo = { id: uid("ban"), itemIds: mainIds, createdAt: new Date().toISOString() };
       appState.bannedCombos.push(bannedCombo);
       invalidateGenerationIndexes();
     }
@@ -3897,18 +3924,34 @@
   // ---------------------------------------------------------- learned taste ---
 
   let learningTimer = 0;
+  let learningRun = 0;
+  let learningWorker = null;
   function scheduleLearning() {
     clearTimeout(learningTimer);
     learningTimer = setTimeout(relearn, 1200);
   }
 
+  // Runs after you wear something. A long history takes seconds on a phone,
+  // so the test happens in a worker. The result applies to the next pick.
   function relearn() {
-    const bare = { ...stylistRequest("casual"), history: [], day: null, taste: null, warmthShift: 0, formalityShift: 0, quiet: new Set(), lockedId: "", bannedCombos: [] };
-    const choices = Signals.choices(signals, appState, { alternatives: otherOutfits });
-    signals.taste = Signals.learn(choices, (items, choice) => Stylist.evaluate({ ...bare, occasion: choice.occasion }, items)?.score ?? -60);
+    const job = { run: ++learningRun, choices: Signals.choices(signals, appState, { alternatives: otherOutfits }), pairRelationships: appState.pairRelationships };
     signals.warmth = Signals.learnWarmth(signals);
-    saveSignals();
-    renderPickerPanel();
+    const finish = (taste) => {
+      if (job.run !== learningRun) return;
+      signals.taste = taste;
+      saveSignals();
+      renderPickerPanel();
+    };
+    if (job.choices.length < Signals.MIN_CHOICES || typeof Worker !== "function") { finish(Signals.learnTaste(job)); return; }
+    try {
+      learningWorker ||= new Worker(`./learn-worker.js?v=${APP_VERSION}`);
+      learningWorker.onmessage = (event) => { if (event.data.run === job.run) finish(event.data.taste); };
+      learningWorker.onerror = (event) => { event.preventDefault?.(); learningWorker?.terminate(); learningWorker = null; };
+      learningWorker.postMessage(job);
+    } catch (error) {
+      // No worker here. Taste keeps its last tested state.
+      learningWorker = null;
+    }
   }
 
   // Five other outfits your closet allowed on the day of a manual log. The log
@@ -5034,6 +5077,7 @@
       removePiece,
       undoLog,
       relearn,
+      startNewDay,
       refreshReadyOutfit,
       usualOccasion,
       exportBackup,

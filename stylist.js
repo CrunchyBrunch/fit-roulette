@@ -77,7 +77,8 @@
     if (mutedA || mutedB) return light > 0.12 ? 5 : 2;
     const hue = Math.min(Math.abs(a.h - b.h), 360 - Math.abs(a.h - b.h));
     const loud = Math.min(a.c, b.c) > 0.075 && Math.max(a.c, b.c) > 0.1;
-    if (hue < 28) return light > 0.15 ? 5 : (light < 0.05 ? -2 : 1);
+    // Shades of one color need clear contrast, or they look like a near miss.
+    if (hue < 28) return light > 0.2 ? 5 : (loud ? -4 : (light < 0.05 ? -2 : 1));
     if (hue < 70) return loud ? -3 : 2;
     if (hue < 125) return loud ? -8 : 0;
     return loud ? -5 : 3;
@@ -177,7 +178,7 @@
   function layerWanted(base, midClo, shellClo, keepsDry, need) {
     if (!midClo && !shellClo) return true;
     // One layer that comes close beats two.
-    if (midClo && shellClo && base + shellClo >= need.cold - 0.2) return false;
+    if (midClo && shellClo && base + shellClo >= need.cold - 0.3) return false;
     if (shellClo) return keepsDry || base + midClo < need.cold - (midClo ? 0.2 : 0.08);
     return base < need.cold - 0.08;
   }
@@ -577,7 +578,7 @@
     if (belt && slots.bottom?.beltMode === "none") return null;
     if (socks && slots.shoes?.subtype === "sandals") return null;
     const signature = signatureOf(items);
-    if (context.banned.has(signature)) return null;
+    if (context.banned.has(signature) || context.banned.has(signatureOf(Object.values(slots).filter(Boolean)))) return null;
 
     const entries = ["top", "mid", "shell", "bottom", "shoes"].map((kind) => [kind, slots[kind]]).filter(([, item]) => item);
     let score = 0;

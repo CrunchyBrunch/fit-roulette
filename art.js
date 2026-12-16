@@ -146,7 +146,7 @@
       + cloth("M160 190H188C194 190 197 194 199 200L207 236H160H113L121 200C123 194 126 190 132 190Z", p, { plain: true }) + mirror(line("M150 66C149 84 150 96 148 112", p.color.lift, { width: 2.6 }) + `<circle cx="148" cy="114" r="2.200" fill="${p.color.line}"/>`) + graphic(p),
     jacket: (p, o) => (o.layered ? "" : lining(258, p)) + mirror(cloth(openPanel(258, 17), p) + sleeveSeamOuter(p) + line("M177 72C176 130 176 200 177 260", p.color.lift, { width: 2.4 }) + line("M194 196L210 178", p.color.line, { opacity: 0.6, width: 1.8 }) + line("M176 248C192 250 208 249 221 246", p.color.line, { opacity: 0.45 }) + line("M243 244C252 246 262 245 270 242", p.color.line, { opacity: 0.45 })
       + cloth("M187 40C183 52 176 62 170 72L186 80C196 68 200 56 200 45Z", p, { plain: true, fill: p.color.turn })),
-    overshirt: (p, o) => (o.layered ? "" : lining(262, p)) + mirror(cloth(openPanel(262, 15), p) + sleeveSeamOuter(p) + line("M180 76C179 130 179 206 181 264", p.color.line, { opacity: 0.4 }) + [100, 132, 164, 196, 228].map((y) => `<circle cx="174" cy="${y}" r="2" fill="${p.color.lift}" stroke="${p.color.line}" stroke-width=".7"/>`).join("")
+    overshirt: (p, o) => (o.layered ? "" : lining(262, p)) + mirror(cloth(openPanel(262, o.covered ? 3 : 15), p) + sleeveSeamOuter(p) + (o.covered ? "" : line("M180 76C179 130 179 206 181 264", p.color.line, { opacity: 0.4 })) + [100, 132, 164, 196, 228].map((y) => `<circle cx="${o.covered ? 168 : 174}" cy="${y}" r="2" fill="${p.color.lift}" stroke="${p.color.line}" stroke-width=".7"/>`).join("")
       + cloth("M187 104H212V130C212 136 187 136 187 130Z", p) + line("M187 112H212", p.color.line, { opacity: 0.5 }) + cloth("M187 40C182 50 174 58 168 64L184 86C194 72 198 58 198 45Z", p, { plain: true, fill: p.color.turn })),
     coat: (p, o) => (o.layered ? "" : lining(340, p)) + mirror(cloth(openPanel(342, 12, 10), p) + sleeveSeamOuter(p) + line("M196 222L214 218V226L197 230Z", p.color.line, { opacity: 0.55 }) + [176, 214, 252].map((y) => `<circle cx="183" cy="${y}" r="2.800" fill="${p.color.deep}" stroke="${p.color.line}" stroke-width=".8" stroke-opacity=".7"/>`).join("")
       + line("M226 270C224 290 224 316 228 338", p.color.line, { opacity: 0.2 }) + cloth("M188 40C182 58 174 108 171 158L196 112L189 100L208 96C206 76 203 58 201 46Z", p, { plain: true, fill: p.color.turn })),
@@ -187,7 +187,7 @@
     "dress shoes": (p) => sole("M4 54C20 58 70 59 96 58L100 64H140V52L4 50Z", "#2a211c") + cloth("M5 53C3 44 12 38 28 36C44 34 56 27 66 18C71 13 78 14 82 18C94 26 112 24 124 16C130 13 135 17 136 24L140 54C96 58 40 58 5 53Z", p)
       + line("M38 35C44 41 46 48 45 56", p.color.line, { opacity: 0.6 }) + line("M60 23L72 31M66 19L78 27", p.color.line, { width: 2, opacity: 0.8 }) + `<path d="M12 46C18 41 26 40 32 40" stroke="#fff" stroke-width="3" opacity=".28" fill="none" stroke-linecap="round"/>`,
     boots: (p) => sole("M4 52C24 56 80 57 100 57V62H142V50L4 48Z", "#2f2721") + cloth("M5 51C3 41 12 35 28 33C44 31 56 24 64 12C67 2 66 -14 66 -30C86 -35 112 -35 134 -30C133 -6 136 24 141 52C96 56 40 56 5 51Z", p)
-      + line("M66 -24C88 -29 112 -29 134 -24", p.color.line, { opacity: 0.5 }) + line("M65 -12L86 -8M66 -1L86 4M63 10L82 16M56 20L74 28", p.color.lift, { width: 2.6 }) + line("M36 33C42 38 44 46 43 54", p.color.line, { opacity: 0.5 }) + `<path d="M112 -38C112 -46 122 -46 122 -38" stroke="${p.color.line}" stroke-width="2.400" fill="none"/>`,
+      + line("M66 -24C88 -29 112 -29 134 -24", p.color.line, { opacity: 0.5 }) + line("M65 -12L86 -8M66 -1L86 4M63 10L82 16M56 20L74 28", p.color.lift, { width: 2.6 }) + line("M36 33C42 38 44 46 43 54", p.color.line, { opacity: 0.5 }) + `<path d="M113 -31C112 -43 123 -43 122 -32" stroke="${p.color.line}" stroke-width="2.400" fill="none"/>`,
     sandals: (p) => sole("M4 56C20 50 60 54 100 50C124 48 144 50 146 56C146 64 136 66 120 66H22C10 66 3 62 4 56Z", mix(p.color.deep, "#caa77d", 0.4)) + cloth("M26 54C34 34 50 28 62 28L74 52C58 52 42 53 26 54Z", p) + cloth("M92 51C96 30 112 18 126 18L134 50C120 48 106 49 92 51Z", p),
     other: (p) => shoes.sneakers(p)
   };
@@ -278,14 +278,15 @@
     };
     const covered = Boolean(slots.mid || slots.shell);
     const top = part(slots.top, "top", { clip: tucked ? (covered ? `${inner}t` : tuck) : (covered ? inner : ""), showCollar: collared && slots.mid?.subtype === "sweater" });
-    const mid = part(slots.mid, "mid", { layered: true, clip: slots.shell ? `${inner}m` : "" });
+    // Under a jacket, an open shirt is worn closer so it still shows.
+    const mid = part(slots.mid, "mid", { layered: true, covered: Boolean(slots.shell), clip: slots.shell ? `${inner}m` : "" });
     const shell = part(slots.shell, "shell", { layered: true });
     const bottom = part(slots.bottom, "bottom");
     const shoes = part(slots.shoes, "shoes", { move: `translate(72 ${floor}) scale(.92)` });
     const scarf = slots.accessory?.subtype === "scarf" ? part(slots.accessory, "accessory", { move: "translate(64 2) scale(.6)" }) : null;
     const belt = tucked ? beltBand(slots.belt) : "";
     const order = [boots ? shoes.body : "", tucked ? top.body : "", bottom.body, belt, tucked ? "" : top.body, mid.body, top.overlay, shell.body, scarf?.body, boots ? "" : shoes.body];
-    return `<svg class="outfit-figure" viewBox="34 0 252 ${short ? 480 : 602}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><defs>${defs.join("")}<clipPath id="${tuck}"><path d="M0 0H320V300H217V241H103V300H0Z"/></clipPath><clipPath id="${inner}"><rect x="103" width="114" height="249"/></clipPath><clipPath id="${inner}t"><rect x="103" width="114" height="241"/></clipPath><clipPath id="${inner}m"><rect x="101" width="118" height="266"/></clipPath></defs>${order.filter(Boolean).join("")}</svg>`;
+    return `<svg class="outfit-figure" viewBox="34 0 252 ${short ? 480 : 602}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><defs>${defs.join("")}<clipPath id="${tuck}"><path d="M0 0H320V300H217V241H103V300H0Z"/></clipPath><clipPath id="${inner}"><rect x="103" width="114" height="249"/></clipPath><clipPath id="${inner}t"><rect x="103" width="114" height="241"/></clipPath><clipPath id="${inner}m"><rect x="101" width="118" height="${slots.shell?.subtype === "coat" ? 266 : 256}"/></clipPath></defs>${order.filter(Boolean).join("")}</svg>`;
   }
 
   function beltBand(item) {

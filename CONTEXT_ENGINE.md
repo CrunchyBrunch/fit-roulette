@@ -1,4 +1,12 @@
-# Fit Roulette v1.5.1 Context Engine
+# Fit Roulette Context Engine
+
+## v2.0 Whole-Day Forecast
+
+The request adds `hourly` (`apparent_temperature`, `precipitation_probability`, `precipitation`, `snowfall`, `wind_speed_10m`) and `forecast_days=2`. It still sends no timezone, so the response names no place. The provider's GMT hours become one start time plus five lists inside `settings.weather.cached.hourly`. Older versions drop that field when they load the data. A missing or damaged forecast never blocks the current reading.
+
+`deriveDay` returns the cold, warm, wet, snow and wind facts for 7 am to 9 pm local time, or the next four hours from 6 pm. A forecast is used for 12 hours after it was fetched. This is separate from the 60-minute and 6-hour limits on current conditions below, which still apply to readings without a forecast. Manual values and Ignore Weather override it.
+
+`targetWarmth`, `scoreOutfitContext` and `shouldConsiderLayer` now serve Insights coverage only. The picker uses the rules in [PICKER.md](PICKER.md). The single-layer section below describes coverage, not generation.
 
 ## v1.6.2 Stability Boundary
 
