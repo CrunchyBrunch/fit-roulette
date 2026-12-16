@@ -2,7 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "1.6.4";
+  const APP_VERSION = "1.6.5";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
@@ -190,6 +190,8 @@
   let insightsCoverageRunToken = 0;
   let insightsSourceFingerprint = "";
   let insightsAnalysisDate = "";
+  // Scoped to synchronous candidate construction; never retain across an await.
+  let generationScoringCache = null;
   const weatherNow = typeof window.__FIT_ROULETTE_NOW__ === "function" ? window.__FIT_ROULETTE_NOW__ : () => Date.now();
   const weatherClient = ContextEngine.createWeatherClient({
     fetchImpl: typeof window.fetch === "function" ? window.fetch.bind(window) : null,
@@ -3311,6 +3313,17 @@
   }
 
   function buildCandidatePool(occasion, buildAround) {
+    // Inputs cannot be edited by event handlers while this sync call is on-stack.
+    const previous = generationScoringCache;
+    generationScoringCache = { scores: new Map(), semantic: new Map(), ages: new Map(), day: "" };
+    try {
+      return buildCandidatePoolUncached(occasion, buildAround);
+    } finally {
+      generationScoringCache = previous;
+    }
+  }
+
+  function buildCandidatePoolUncached(occasion, buildAround) {
     const candidates = new Map();
     for (let i = 0; i < 700; i += 1) {
       const outfit = randomOutfit(occasion, buildAround);
@@ -3688,7 +3701,7 @@
     if (bottoms?.beltMode === "none" && belts.length) return false;
     if (bottoms?.beltMode === "required" && !belts.length) return false;
 
-    return SmartCloset.semanticCompatibility(items, occasionId, {
+    return scoringSemanticCompatibility(items, occasionId, {
       settings: appState.settings,
       pairRelationships: appState.pairRelationships,
       buildAroundId
@@ -3696,10 +3709,48 @@
   }
 
   function scoreOutfit(items, occasionId, options = {}) {
+    if (!generationScoringCache) return calculateOutfitScore(items, occasionId, options);
+    const cache = generationScoringCache;
+    const day = dateOnly(new Date().toISOString());
+    if (cache.day !== day) {
+      cache.day = day;
+      cache.scores.clear();
+      cache.ages.clear();
+    }
+    const context = options.context || currentEffectiveContext();
+    // Preserve item order (including duplicate IDs), context freshness and the
+    // Build Around override. All other inputs are stable for this sync call.
+    const key = JSON.stringify([items.map((item) => item.id), occasionId, options.buildAroundId || "", context]);
+    if (!cache.scores.has(key)) {
+      cache.scores.set(key, calculateOutfitScore(items, occasionId, { ...options, context, randomize: false }));
+    }
+    let score = cache.scores.get(key);
+    // Invalid outfits returned before the original random draw. Every valid
+    // invocation still consumes its own jitter, including sort comparisons.
+    if (score !== -Infinity && options.randomize !== false) score += Math.random() * 16;
+    return score;
+  }
+
+  function scoringSemanticCompatibility(items, occasionId, options) {
+    if (!generationScoringCache) return SmartCloset.semanticCompatibility(items, occasionId, options);
+    const cache = generationScoringCache.semantic;
+    const key = JSON.stringify([items.map((item) => item.id), occasionId, options.buildAroundId || ""]);
+    if (!cache.has(key)) cache.set(key, SmartCloset.semanticCompatibility(items, occasionId, options));
+    return cache.get(key);
+  }
+
+  function scoringDaysSince(dateValue) {
+    if (!generationScoringCache) return daysSince(dateValue);
+    const ages = generationScoringCache.ages;
+    if (!ages.has(dateValue)) ages.set(dateValue, daysSince(dateValue));
+    return ages.get(dateValue);
+  }
+
+  function calculateOutfitScore(items, occasionId, options = {}) {
     const occasion = OCCASIONS[occasionId];
     let score = 100;
 
-    const semantic = SmartCloset.semanticCompatibility(items, occasionId, {
+    const semantic = scoringSemanticCompatibility(items, occasionId, {
       settings: appState.settings,
       pairRelationships: appState.pairRelationships,
       buildAroundId: options.buildAroundId || ""
@@ -3717,19 +3768,19 @@
     score += ContextEngine.scoreOutfitContext(items, context).score;
 
     const exactLastWorn = lastExactOutfitDate(items);
-    const exactDays = daysSince(exactLastWorn);
+    const exactDays = scoringDaysSince(exactLastWorn);
     if (exactDays !== null && exactDays <= 14) {
       score -= 220 - exactDays * 8;
     }
 
     const pairLastWorn = lastTopBottomPairDate(items);
-    const pairDays = daysSince(pairLastWorn);
+    const pairDays = scoringDaysSince(pairLastWorn);
     if (pairDays !== null && pairDays <= 7) {
       score -= 110 - pairDays * 10;
     }
 
     for (const item of items) {
-      const itemDays = daysSince(lastItemWornDate(item));
+      const itemDays = scoringDaysSince(lastItemWornDate(item));
       if (itemDays === null) continue;
 
       if (item.category === "top" && itemDays <= 3) {
