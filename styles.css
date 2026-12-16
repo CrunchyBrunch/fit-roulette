@@ -452,7 +452,7 @@ button.piece-button:active { background: var(--fill); }
 .closet-list, .closet-group-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
 .closet-group { grid-column: 1 / -1; min-width: 0; }
 .closet-group-title { margin: 8px 2px 12px; font-size: 1.125rem; font-weight: 700; }
-.closet-card { position: relative; min-width: 0; }
+.closet-card { position: relative; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 150px; }
 .closet-card > .small-meta { grid-column: 1 / -1; }
 .closet-list > .closet-card:only-child:not([data-item-id]) { grid-column: 1 / -1; display: grid; justify-items: center; gap: 12px; padding: 44px 12px; text-align: center; }
 .card-topline { display: grid; gap: 8px; min-width: 0; }

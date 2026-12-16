@@ -309,6 +309,24 @@ async function learningFlow(browser, url) {
   await page.context().close();
 }
 
+// Years of logs must not slow the launch, and must all stay reachable.
+async function longHistory(browser, url) {
+  const now = at(8);
+  const state = closet(now, forecast(now, 8));
+  const [top, bottom, shoes] = ["top", "bottom", "shoes"].map((category) => state.wardrobe.find((item) => item.category === category).id);
+  state.history = Array.from({ length: 1500 }, (_, index) => ({ id: `log-${index}`, date: new Date(now.getTime() - (index + 3) * 86400000).toISOString(), occasion: "casual", itemIds: [top, bottom, shoes], itemSnapshots: [], source: "manual", note: "", context: null }));
+  const page = await open(browser, url, { state, now });
+  const ready = await page.evaluate(() => performance.getEntriesByType("navigation")[0].domContentLoadedEventEnd);
+  assert(ready < 2000, `Opening with 1,500 logs took ${Math.round(ready)}ms.`);
+  await page.locator('.tab-button[data-screen="history"]').click();
+  assert.equal(await page.locator(".history-card").count(), 30);
+  await page.locator('[data-action="show-older"]').click();
+  assert.equal(await page.locator(".history-card").count(), 90);
+  assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-log-id]")?.dataset.logId), "log-30", "Focus moves to the first newly shown outfit.");
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
 async function freshStart(browser, url) {
   const page = await open(browser, url, { state: null });
   assert.match(await page.locator(".stage-empty").innerText(), /Start with your clothes/);
@@ -366,6 +384,7 @@ async function accessibility(browser, url) {
         await weatherFlow(browser, url);
         await backupFlow(browser, url);
         await learningFlow(browser, url);
+        await longHistory(browser, url);
         await accessibility(browser, url);
       }
     }
