@@ -7,7 +7,7 @@
 
   // Manual records are evidence, not generator candidates. Only occupancy is
   // checked here; occasion, availability, pair rules and scoring are untouched.
-  const labels = { upper: "base top / optional layer", bottom: "bottom", shoes: "shoes", belt: "belt", socks: "socks" };
+  const labels = { upper: "top and layers", bottom: "bottom", shoes: "shoes", belt: "belt", socks: "socks" };
   function group(item) {
     if (["top", "layer"].includes(item?.category)) return "upper";
     return ["bottom", "shoes", "belt", "socks"].includes(item?.category) ? item.category : "";
@@ -17,15 +17,17 @@
     const saved = Array.isArray(item.layerRoles) ? item.layerRoles : [];
     const result = [];
     // Missing legacy top roles remain conservatively base-only. A known layer
-    // category without roles remains one optional layer, never a second base.
+    // category without roles remains one mid layer, never a second base.
+    // One base, one mid and one outer: the same three the picker can wear.
     if (item.category === "top" && (!saved.length || saved.includes("base"))) result.push("base");
-    if (saved.some((role) => role === "mid" || role === "outer") || (item.category === "layer" && !saved.length)) result.push("layer");
+    if (saved.includes("mid") || (item.category === "layer" && !saved.length)) result.push("mid");
+    if (saved.includes("outer")) result.push("outer");
     return result;
   }
   function fits(items) {
     if (!items.length) return true;
     if (group(items[0]) !== "upper") return items.length <= 1;
-    if (items.length > 2) return false;
+    if (items.length > 3) return false;
     const assign = (index, occupied) => index === items.length || roles(items[index]).some((role) =>
       !occupied.includes(role) && assign(index + 1, [...occupied, role]));
     return assign(0, []);

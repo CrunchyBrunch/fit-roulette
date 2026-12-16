@@ -1,5 +1,5 @@
-const CACHE_NAME = "fit-roulette-v1.6.5";
-const ASSET_VERSION = "1.6.5";
+const CACHE_NAME = "fit-roulette-v2.0.0";
+const ASSET_VERSION = "2.0.0";
 const APP_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,10 @@ const APP_ASSETS = [
   "./smart-closet.js",
   "./insights.js",
   "./manual-slots.js",
+  "./garments.js",
+  "./stylist.js",
+  "./signals.js",
+  "./art.js",
   "./app.js",
   "./manifest.json",
   "./icons/icon-180.png",

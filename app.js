@@ -2,12 +2,17 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "1.6.5";
+  const APP_VERSION = "2.0.0";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
   if (!SmartCloset) throw new Error("Smart Closet module failed to load.");
   const Insights = window.FitRouletteInsights || null;
+  const Garments = window.FitRouletteGarments;
+  const Stylist = window.FitRouletteStylist;
+  const Signals = window.FitRouletteSignals;
+  const Art = window.FitRouletteArt;
+  if (!Garments || !Stylist || !Signals || !Art) throw new Error("Picker modules failed to load.");
   const SCHEMA_VERSION = SmartCloset.SCHEMA_VERSION;
   const RECOVERY_KEY = SmartCloset.RECOVERY_KEY;
   const LEGACY_RECOVERY_KEY = SmartCloset.LEGACY_RECOVERY_KEY;
@@ -111,14 +116,11 @@
     burgundy: "burgundy", pink: "pink", purple: "purple", orange: "orange", yellow: "yellow",
     multicolor: "multicolor"
   });
-  const CATEGORY_ICON_PATHS = Object.freeze({
-    top: `<path d="M4 5.5 7.5 3h5L16 5.5l-2 3-2-1V17H8V7.5l-2 1-2-3Z"/>`,
-    bottom: `<path d="M6 3h8l-1 14-3-6-3 6L6 3Z"/>`,
-    shoes: `<path d="M4 5v6l4 2h8v3H5a2 2 0 0 1-2-2V5h1Z"/>`,
-    layer: `<path d="m6 4 2-1h4l2 1 3 3-2 3-2-1v8H7V9l-2 1-2-3 3-3Z"/><path d="M10 3v14"/>`,
-    belt: `<path d="M2.5 7.5h15v5h-15z"/><path d="M8 6.5h4v7H8z"/>`,
-    socks: `<path d="M7 3h6v8l3 2-2 4H8l-2-3 1-3V3Z"/>`,
-    accessory: `<circle cx="10" cy="10" r="6"/><path d="M10 4v12M4 10h12"/>`
+  const PIECE_ICONS = Object.freeze({
+    lock: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`,
+    wash: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="13.500" r="4.500"/><path d="M8 7h.01M11 7h.01"/></svg>`,
+    remove: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.500"/><path d="M8.500 12h7"/></svg>`,
+    edit: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 19 .8-3.800L16 5l3 3L8.800 18.200Z"/></svg>`
   });
   const CUSTOM_COLOR_VALUE = "__custom__";
   const OCCASION_PRESETS = {
@@ -171,6 +173,13 @@
   let locationPermission = "unknown";
   let generationPromise = null;
   let generationIndexes = null;
+  let signals = Signals.load(localStorage);
+  // Outfits shown since the app opened, so a swipe back can return to one.
+  let trail = [];
+  let trailAt = -1;
+  let washMode = false;
+  let swipeMoved = false;
+  let justLogged = false;
   let manualSelectedItemIds = new Set();
   let manualItemSearch = "";
   let editingHistoryId = null;
@@ -190,8 +199,6 @@
   let insightsCoverageRunToken = 0;
   let insightsSourceFingerprint = "";
   let insightsAnalysisDate = "";
-  // Scoped to synchronous candidate construction; never retain across an await.
-  let generationScoringCache = null;
   const weatherNow = typeof window.__FIT_ROULETTE_NOW__ === "function" ? window.__FIT_ROULETTE_NOW__ : () => Date.now();
   const weatherClient = ContextEngine.createWeatherClient({
     fetchImpl: typeof window.fetch === "function" ? window.fetch.bind(window) : null,
@@ -219,9 +226,12 @@
     renderStaticOptions();
     initializeGenerateOccasion();
     bindEvents();
+    bindSwipe();
+    setActiveScreen("generate");
     renderAll();
     registerServiceWorker();
-    ensureAutomaticWeather("startup");
+    Promise.resolve(ensureAutomaticWeather("startup")).catch(() => {});
+    if (signals.events.length && !signals.taste) scheduleLearning();
   }
 
   function bindEvents() {
@@ -231,6 +241,10 @@
     }, true);
     $$(".tab-button").forEach((button) => {
       button.addEventListener("click", () => setActiveScreen(button.dataset.screen));
+    });
+
+    $$("[data-segment]").forEach((button) => {
+      button.addEventListener("click", () => setActiveScreen(button.dataset.segment));
     });
 
     $("#quickAddBtn").addEventListener("click", () => {
@@ -246,9 +260,35 @@
     });
     $("#generateBtn").addEventListener("click", () => generateAndRender({ mode: "generate" }));
     $("#rerollBtn").addEventListener("click", () => generateAndRender({ mode: "reroll" }));
+    $("#previousOutfitBtn").addEventListener("click", showPrevious);
     $("#logBtn").addEventListener("click", logCurrentOutfit);
-    $("#banBtn").addEventListener("click", banCurrentCombo);
-    $("#outfitResult").addEventListener("click", handleResultAction);
+    $("#undoLogBtn").addEventListener("click", undoLog);
+    $("#anotherOutfitBtn").addEventListener("click", () => {
+      Object.assign(todayState(), { status: "ready", logId: "" });
+      generateAndRender({ mode: "generate" });
+    });
+    $("#reasons").addEventListener("click", handleReason);
+    $("#outfitResult").addEventListener("click", (event) => { handleResultAction(event); handleFigureTap(event); });
+    $("#weatherPill").addEventListener("click", () => { openDialog($("#adjustDialog")); $("#adjustTitle").focus?.({ preventScroll: true }); });
+    $("#closeAdjustBtn").addEventListener("click", closeAdjust);
+    $("#adjustDialog").addEventListener("cancel", (event) => { event.preventDefault(); closeAdjust(); });
+    $("#adjustDialog").addEventListener("click", (event) => { if (event.target === $("#adjustDialog")) closeAdjust(); });
+    $("#backupReminder").addEventListener("click", handleBackupReminder);
+    $("#pieceActions").addEventListener("click", handlePieceAction);
+    $("#washShelf").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-clean]");
+      if (!button) return;
+      const ids = button.dataset.clean ? [button.dataset.clean] : laundry().map((item) => item.id);
+      if (markClean(ids)) showToast(ids.length === 1 ? `${findItem(ids[0])?.name || "It"} is back.` : "All clean.");
+    });
+    $("#categoryChips").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-category-chip]");
+      if (!button) return;
+      closetFilters.category = button.dataset.categoryChip;
+      $("#closetCategory").value = closetFilters.category;
+      renderCloset();
+    });
+    $("#clearSignalsBtn").addEventListener("click", clearSignals);
     $("#todayLoggedNotice").addEventListener("click", (event) => {
       if (event.target.closest("[data-today-log-id]")) setActiveScreen("history");
     });
@@ -290,6 +330,7 @@
     $("#refreshWeatherBtn").addEventListener("click", () => ensureAutomaticWeather("explicit-refresh", { force: true, userInitiated: true }));
     $("#disableWeatherBtn").addEventListener("click", disableAutomaticWeather);
     $("#manageWeatherBtn").addEventListener("click", () => {
+      closeDialog($("#adjustDialog"));
       setActiveScreen("settings");
       $("#weatherSettingsTitle")?.focus?.({ preventScroll: false });
     });
@@ -302,10 +343,15 @@
     $("#contextExposure").addEventListener("change", handleContextControlChange);
     $("#expectRain").addEventListener("change", handleContextControlChange);
     $("#ignoreWeather").addEventListener("change", handleContextControlChange);
-    $("#occasionSelect").addEventListener("change", handleGenerationContextChange);
+    $("#occasionSelect").addEventListener("change", () => {
+      handleGenerationContextChange();
+      clearLockUnlessAllowed();
+      if (resultState === "logged") Object.assign(todayState(), { status: "ready", logId: "" });
+      todayState().touched = true;
+      performGenerationAndRender({ mode: "generate" });
+    });
     $("#buildAroundCategorySelect").addEventListener("change", handleBuildAroundCategoryChange);
-    $("#buildAroundSelect").addEventListener("change", handleGenerationContextChange);
-    $("#resetViewedFitsBtn").addEventListener("click", resetViewedFits);
+    $("#buildAroundSelect").addEventListener("change", () => { handleGenerationContextChange(); repickQuietly(); });
 
     $("#closetSearch").addEventListener("input", (event) => {
       closetFilters.search = event.target.value;
@@ -483,8 +529,8 @@
     renderSettings();
     renderWeatherControls();
     renderResult();
+    prepareToday();
     renderTodayLoggedNotice();
-    renderRerollSessionStatus();
     renderInsights();
   }
 
@@ -537,17 +583,54 @@
     $("#occasionSelect").value = OCCASION_ORDER.includes(saved) || (saved === "gym" && $("#occasionSelect").innerHTML.includes('value="gym"')) ? saved : "work";
   }
 
+  const SCREEN_TITLES = { generate: "Today", closet: "Closet", history: "History", insights: "Insights", settings: "Settings" };
   function setActiveScreen(screenName) {
+    $("#toast").hidden = true;
+    $("#screenTitle").textContent = SCREEN_TITLES[screenName] || "Fit Roulette";
+    $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
+    const root = document.documentElement;
+    if (root.dataset) root.dataset.screen = screenName;
+    $$("[data-segment]").forEach((button) => {
+      if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    window.scrollTo?.(0, 0);
     $$(".screen").forEach((screen) => {
       screen.classList.toggle("is-active", screen.id === `screen-${screenName}`);
     });
 
     $$(".tab-button").forEach((button) => {
-      const active = button.dataset.screen === screenName;
+      // Insights lives under History, so its tab stays lit there.
+      const active = button.dataset.screen === screenName || (screenName === "insights" && button.dataset.screen === "history" && Boolean(button.closest?.(".tabbar")));
       button.classList.toggle("is-active", active);
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
+  }
+
+  function todayLabel() {
+    return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
+  }
+
+  function closeAdjust() {
+    closeDialog($("#adjustDialog"));
+    $("#weatherPill").focus?.({ preventScroll: true });
+  }
+
+  // A new occasion can rule out the piece you asked to keep.
+  function clearLockUnlessAllowed() {
+    const item = findItem($("#buildAroundSelect").value);
+    if (item && !matchesOccasion(item, $("#occasionSelect").value)) {
+      $("#buildAroundCategorySelect").value = "";
+      renderBuildAroundOptions({ selectedItemId: "", categoryId: "" });
+    }
+  }
+
+  // Weather or starting-piece changes in the sheet update the outfit behind it.
+  function repickQuietly() {
+    if (!["outfit", "error"].includes(resultState)) return;
+    todayState().touched = true;
+    performGenerationAndRender({ mode: "generate", keepShifts: true });
   }
 
   function loadState() {
@@ -787,7 +870,6 @@
 
   function handleGenerationContextChange() {
     rerollSession = createRerollSession();
-    renderRerollSessionStatus();
   }
 
   function renderLabelSuggestions() {
@@ -827,8 +909,11 @@
 
   function handleFreshSetupAction(event) {
     const button = event.target.closest("[data-setup-choice]");
-    if (!button || storageWriteLocked) return;
-    const choice = button.dataset.setupChoice;
+    if (button) chooseSetup(button.dataset.setupChoice);
+  }
+
+  function chooseSetup(choice) {
+    if (storageWriteLocked) return;
     if (choice === "sample") appState.wardrobe = sampleWardrobe();
     appState.setup = { completed: true, choice };
     invalidateGenerationState();
@@ -869,179 +954,308 @@
     const notice = $("#todayLoggedNotice");
     const today = dateOnly(new Date());
     const record = appState.history.find((entry) => entry.source === "manual" && dateOnly(entry.date) === today);
-    if (!record) {
-      notice.hidden = true;
-      notice.innerHTML = "";
-      return;
-    }
-    notice.hidden = false;
-    notice.innerHTML = `<span><strong>Today's fit is logged</strong><small>From your history</small></span><button class="text-button compact" type="button" data-today-log-id="${escapeAttribute(record.id)}">View in History</button>`;
+    notice.hidden = !record;
+    notice.innerHTML = record
+      ? `<span><strong>Today's fit is logged</strong><small>From your history</small></span><button class="text-button compact" type="button" data-today-log-id="${escapeAttribute(record.id)}">View in History</button>`
+      : "";
   }
 
-  function renderResult() {
+  // The Today screen. One outfit, drawn in its real colors, with its pieces
+  // named beside it.
+  function renderResult(options = {}) {
     renderWeatherStateCommunication(
       appState.settings.weather,
       ContextEngine.weatherFreshness(appState.settings.weather.cached, weatherNow()),
       currentEffectiveContext()
     );
+    renderWeatherPill();
     const card = $("#outfitResult");
-    const actions = $("#resultActions");
+    const stage = $("#stage");
+    const logged = resultState === "logged";
+    const ready = Boolean(currentOutfit && !currentOutfit.error);
+    stage.classList.toggle("is-logged", logged);
+    stage.classList.toggle("is-washing", washMode && ready && !logged);
+    stage.dataset.sky = skyFor(ready ? currentOutfit.day : currentDay());
+    card.classList.toggle("empty-state", !ready && !logged);
+    $("#resultActions").hidden = !ready || logged;
+    $("#loggedActions").hidden = !logged;
+    $("#rerollBtn").hidden = !ready || logged;
+    $("#previousOutfitBtn").hidden = !ready || logged || trailAt < 1;
+    $("#emptyActions").hidden = ready || logged || !appState.setup?.completed;
+    $("#outfitWhy").hidden = !ready;
+    $("#manualLogGenerateBtn").hidden = !appState.setup?.completed;
+    renderBackupReminder();
 
-    if (resultState === "logged" && !currentOutfit) {
-      card.classList.remove("empty-state");
-      card.innerHTML = `
-        <div class="log-success" role="status">
-          <span class="success-mark" aria-hidden="true">&#10003;</span>
-          <div>
-            <h2>Fit logged.</h2>
-            <p>Make the day great.</p>
-          </div>
-          <div class="logged-result-actions">
-            <button class="secondary-button" type="button" data-result-action="reroll">Reroll</button>
-            <button class="primary-button" type="button" data-result-action="generate-another">Generate Another</button>
-          </div>
-        </div>
-      `;
-      actions.hidden = true;
+    if (logged && !ready) {
+      card.innerHTML = `<div class="log-success" role="status">${checkMark()}<h3>Fit logged.</h3><p>Have a good one.</p></div>`;
+      return;
+    }
+    if (!ready) {
+      card.innerHTML = emptyStage();
       return;
     }
 
-    if (!currentOutfit) {
-      card.classList.add("empty-state");
-      card.innerHTML = "<p>No outfit yet.</p>";
-      actions.hidden = true;
-      return;
-    }
-
-    if (currentOutfit.error) {
-      card.classList.add("empty-state");
-      card.innerHTML = `<p>${escapeHtml(currentOutfit.error)}</p>`;
-      actions.hidden = true;
-      return;
-    }
-
-    const occasion = OCCASIONS[currentOutfit.occasion];
-    const buildAround = currentOutfit.buildAroundId ? findItem(currentOutfit.buildAroundId) : null;
-    const buildChip = buildAround ? `<span class="chip accent">Locked: ${escapeHtml(buildAround.name)}</span>` : "";
-    const isLogged = resultState === "logged";
-    const loggedConfirmation = isLogged
-      ? renderLoggedConfirmation(appState.settings.afterLogging === "keep")
-      : "";
-
-    card.classList.remove("empty-state");
+    const outfit = currentOutfit;
+    const slots = figureSlots(outfit);
+    const changed = new Set(toArray(outfit.changedItemIds));
+    const fresh = options.direction && options.direction !== "swap";
     card.innerHTML = `
-      ${loggedConfirmation}
-      <div class="result-heading">
-        <div>
-          <p class="eyebrow">${escapeHtml(occasion.label)}</p>
-          <h2>Today&apos;s fit</h2>
-        </div>
-        ${weatherResultLabel()}
-      </div>
-      <div class="chip-row">${buildChip}</div>
-      <div class="result-list">
-        ${displayOutfitItems(currentOutfit).map((item) => renderResultItem(item, currentOutfit, isLogged)).join("")}
-      </div>
-      ${renderContextExplanation(currentOutfit)}
-      ${currentOutfit.sockMessage ? `<p class="result-change-note" role="status">${escapeHtml(currentOutfit.sockMessage)}</p>` : ""}
-      ${currentOutfit.changeNote ? `<p class="result-change-note" role="status">${escapeHtml(currentOutfit.changeNote)}</p>` : ""}
-    `;
-    actions.hidden = isLogged;
+      ${logged ? `<p class="stage-badge" role="status">${checkMark()}<span>Wearing it</span></p>` : ""}
+      ${washMode && !logged ? `<p class="stage-hint" role="status">Tap what's in the wash</p>` : ""}
+      <div class="stage-figure ${fresh ? `enter-${options.direction}` : ""} ${justLogged ? "is-cheering" : ""}">${Art.figure(slots)}</div>
+      <ul class="result-list ${fresh ? "enter-list" : ""}">
+        ${displayOutfitItems(outfit).map((item) => renderResultItem(item, outfit, logged, changed.has(item.id) && options.direction === "swap")).join("")}
+      </ul>`;
+    if (options.direction === "swap") $$(".figure-piece", card).forEach((piece) => { if (changed.has(piece.dataset.figureId)) piece.classList.add("is-new"); });
+    $("#outfitWhy").innerHTML = whyLines(outfit).map((line) => `<span>${escapeHtml(line)}</span>`).join(" ");
   }
 
-  function renderLoggedConfirmation(subtle) {
-    if (subtle) {
-      return `
-        <div class="logged-indicator" role="status">
-          <strong>&#10003; Logged</strong>
-          <div class="logged-inline-actions">
-            <button class="text-button compact" type="button" data-result-action="reroll">Reroll</button>
-            <button class="secondary-button compact" type="button" data-result-action="generate-another">Generate Another</button>
-          </div>
-        </div>
-      `;
+  function emptyStage() {
+    if (!appState.setup?.completed && !loadIssue) {
+      return `<div class="stage-empty"><h3>Start with your clothes</h3><p>Add a few pieces, or look around with a sample closet.</p>
+        <div class="stage-empty-actions"><button class="primary-button" type="button" data-result-action="setup-add">Add your first item</button><button class="secondary-button" type="button" data-result-action="setup-sample">Try a sample closet</button></div></div>`;
     }
-    return `
-      <div class="log-confirmation" role="status">
-        <div>
-          <strong>Fit logged.</strong>
-          <span>Make the day great.</span>
-        </div>
-        <div class="logged-inline-actions">
-          <button class="text-button compact" type="button" data-result-action="reroll">Reroll</button>
-          <button class="primary-button compact" type="button" data-result-action="generate-another">Generate Another</button>
-        </div>
-      </div>
-    `;
+    const message = currentOutfit?.error || (appState.wardrobe.length ? "No outfit yet." : "Your closet is empty.");
+    return `<div class="stage-empty"><h3>${escapeHtml(currentOutfit?.error ? "Nothing fits today" : "No outfit yet")}</h3><p>${escapeHtml(message)}</p></div>`;
   }
 
-  function renderResultItem(item, outfit, isLogged = false) {
-    const changed = toArray(outfit.changedItemIds).includes(item.id);
-    const locked = outfit.buildAroundId === item.id;
-    const color = `<span>${escapeHtml(SmartCloset.itemColors(item).join(" / ") || "Color not recorded")}${item.pattern ? ` · ${escapeHtml(SmartCloset.titleCase(item.pattern))}` : ""}</span>`;
-    const bottom = outfit.items.find((candidate) => candidate.category === "bottom");
-    const removableOptionalBelt = item.category === "belt" && bottom?.beltMode === "optional" && !locked && !isLogged;
-    const removableAutomaticLayer = item.id === outfit.automaticLayerId && !locked && !isLogged;
-    const removableAction = removableAutomaticLayer
-      ? `<button class="text-button compact" type="button" data-result-action="remove-layer">Remove Layer</button>`
-      : (removableOptionalBelt ? `<button class="text-button compact" type="button" data-result-action="remove-belt">Remove Belt</button>` : "");
+  function figureSlots(outfit) {
+    const find = (id) => outfit.items.find((item) => item.id === id) || null;
+    const one = (category) => outfit.items.find((item) => item.category === category) || null;
+    return { top: find(outfit.topId) || one("top"), mid: find(outfit.midId), shell: find(outfit.shellId), bottom: one("bottom"), shoes: one("shoes"), belt: one("belt"), accessory: one("accessory") };
+  }
 
+  function checkMark() {
+    return `<svg class="check-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11"/><path d="m7.200 12.400 3.300 3.300 6.500-7"/></svg>`;
+  }
+
+  function renderResultItem(item, outfit, isLogged = false, isNew = false) {
+    const locked = outfit.buildAroundId === item.id;
+    const category = CATEGORIES[item.category] || item.category || "Garment";
+    const color = SmartCloset.itemColors(item).map((name) => `<i style="background:${Garments.hexFor(name)}"></i>`).join("");
+    const label = `${item.name}, ${category.toLowerCase()}${locked ? ", kept" : ""}`;
+    const body = `<span class="piece-color" aria-hidden="true">${color || "<i></i>"}</span><span class="result-item-copy"><span class="item-name">${escapeHtml(item.name)}</span>${locked ? `<small>Kept</small>` : ""}</span>`;
     return `
-      <div class="result-item ${changed ? "is-changed" : ""}" data-result-item-id="${escapeAttribute(item.id)}">
-        ${renderGarmentTile(item)}
-        <div class="result-item-copy">
-          <p class="item-kicker">${escapeHtml(CATEGORIES[item.category] || item.category)}</p>
-          <h3>${escapeHtml(item.name)}</h3>
-          ${color}
-        </div>
-        ${isLogged ? "" : (removableAction ? `
-          <div class="result-item-actions">
-            ${removableAction}
-            <button class="swap-button" type="button" data-result-action="swap" data-item-id="${escapeAttribute(item.id)}">Swap</button>
-          </div>
-        ` : `
-          <button class="swap-button" type="button" data-result-action="swap" data-item-id="${escapeAttribute(item.id)}" ${locked ? "disabled" : ""}>
-            ${locked ? "Locked" : "Swap"}
-          </button>
-        `)}
-      </div>
-    `;
+      <li class="result-item ${isNew ? "is-changed" : ""}" data-result-item-id="${escapeAttribute(item.id)}">
+        ${isLogged || !findItem(item.id) ? `<span class="piece-button" aria-label="${escapeAttribute(label)}" role="img">${body}</span>`
+    : `<button class="piece-button swap-button" type="button" data-result-action="swap" data-item-id="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(washMode ? `${item.name} is in the wash` : `${label}. Change`)}">${body}</button>`}
+      </li>`;
   }
 
   function handleResultAction(event) {
     const button = event.target.closest("[data-result-action]");
     if (!button) return;
-    if (button.dataset.resultAction === "generate-another") {
-      generateAndRender({ mode: "generate" });
-    } else if (button.dataset.resultAction === "reroll") {
-      generateAndRender({ mode: "reroll" });
-    } else if (button.dataset.resultAction === "swap") {
-      openSwapDialog(button.dataset.itemId, button);
-    } else if (button.dataset.resultAction === "remove-belt") {
-      removeOptionalBelt();
-    } else if (button.dataset.resultAction === "remove-layer") {
-      removeAutomaticLayer();
+    const action = button.dataset.resultAction;
+    if (action === "setup-add" || action === "setup-sample") chooseSetup(action === "setup-add" ? "quick_add" : "sample");
+    else if (action === "swap") {
+      if (washMode) sendToWash(button.dataset.itemId);
+      else openSwapDialog(button.dataset.itemId, button);
     }
   }
 
-  function renderContextExplanation(outfit) {
-    if (!outfit?.context || outfit.context.source === "none") return "";
-    const layer = outfit.automaticLayerId ? outfit.items.find((item) => item.id === outfit.automaticLayerId) : null;
-    const assessment = ContextEngine.scoreOutfitContext(outfit.items, outfit.context);
-    const explanation = ContextEngine.describeContext(outfit.context, {
-      unit: appState.settings.weather.unit,
-      layerName: layer?.name || "",
-      shortfall: assessment.shortfall
+  // The figure is for pointers. Each piece is also a labeled button in the list.
+  function handleFigureTap(event) {
+    const piece = event.target.closest?.("[data-figure-id]");
+    if (!piece || resultState !== "outfit" || swipeMoved) return;
+    if (washMode) sendToWash(piece.dataset.figureId);
+    else openSwapDialog(piece.dataset.figureId, $$(".piece-button").find((button) => button.dataset.itemId === piece.dataset.figureId));
+  }
+
+  // ---------------------------------------------------------- plain reasons ---
+
+  function hourLabel(hour) {
+    return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(new Date(2026, 0, 1, hour)).replace(/\s/g, " ");
+  }
+
+  // At most two short sentences: what the day asks for, then what is worth
+  // knowing about the pieces.
+  function whyLines(outfit) {
+    const lines = [];
+    const day = outfit.day;
+    const unit = appState.settings.weather.unit;
+    const degrees = (value) => ContextEngine.formatTemperature(value, unit).replace(/[CF]$/, "");
+    const named = (id) => outfit.items.find((item) => item.id === id);
+    const kind = (item) => ({ "button-down": "shirt", "athletic/running shoes": "shoes" }[item.subtype] || (item.subtype === "other" ? CATEGORIES[item.category].toLowerCase() : item.subtype));
+    const label = OCCASIONS[outfit.occasion]?.label || "";
+    if (outfit.changeNote) lines.push(outfit.changeNote);
+    const rainFrom = day && day.wetFromHour !== null && day.wetFromHour > new Date(weatherNow()).getHours() + 1 ? ` from ${hourLabel(day.wetFromHour)}` : "";
+    (outfit.notices || []).forEach((notice) => {
+      const slot = { shoes: "pair", bottom: "pair of bottoms", top: "top" }[notice.slot];
+      lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} for ${label} is marked no-rain.` : `Every ${slot} for ${label} is a warm-weather one.`);
     });
-    const timing = outfit.context.fetchedAt
-      ? ` Fetched ${formatContextTime(outfit.context.fetchedAt)}.`
-      : "";
-    return `<p class="context-explanation">${escapeHtml(explanation + timing)}</p>`;
+    if (day && !lines.length) {
+      const outer = named(outfit.shellId) || named(outfit.midId);
+      const dry = outer && ["light", "protected"].includes(outer.rainProtection);
+      const known = Number.isFinite(day.coldC);
+      const swing = known ? day.warmC - day.coldC : 0;
+      const comesOff = outer && known && swing >= 6 && outfit.clo - Garments.cloOf(outer) >= Stylist.needFor(day.warmC) - 0.12;
+      if (day.snow) lines.push(dry ? `Snow today, so the ${kind(outer)}.` : "Snow today. Layer up and mind your shoes.");
+      else if (day.wet) lines.push(dry ? `Rain likely${rainFrom}, so the ${kind(outer)}.` : `Rain likely${rainFrom}. Take an umbrella.`);
+      else if (comesOff && day.warmHour === null) lines.push(`The ${kind(outer)} can come off later.`);
+      else if (comesOff) lines.push(day.coldHour < day.warmHour
+        ? `${degrees(day.coldC)} at ${hourLabel(day.coldHour)}, ${degrees(day.warmC)} by ${hourLabel(day.warmHour)}. The ${kind(outer)} can come off.`
+        : `${degrees(day.warmC)} at ${hourLabel(day.warmHour)}, ${degrees(day.coldC)} by ${hourLabel(day.coldHour)}. The ${kind(outer)} is for later.`);
+      else if (known && day.coldC <= 5) lines.push(`${degrees(day.coldC)} at its coldest, so ${outfit.midId && outfit.shellId ? "three layers" : (outer ? `the ${kind(outer)}` : "dress warm")}.`);
+      else if (known && day.warmC >= 27) lines.push(`Up to ${degrees(day.warmC)}. Kept light.`);
+      else if (known && outer) lines.push(`${degrees(day.coldC)} to ${degrees(day.warmC)}, so the ${kind(outer)}.`);
+      else if (known) lines.push(swing >= 3 ? `${degrees(day.coldC)} to ${degrees(day.warmC)} today. No layers needed.` : `Around ${degrees(day.warmC)} today.`);
+      if (outfit.contextAssessment?.shortfall > 0.3) lines.push("It's the warmest your closet allows.");
+    }
+    if (!day && !lines.length && resultState !== "logged") lines.push(currentEffectiveContext().ignored ? "Weather is off for today." : "No weather yet, so this is for a mild day.");
+    if (outfit.sockMessage) lines.push("No clean socks go with these shoes.");
+    if (lines.length < 2 && appState.history.length >= 5) {
+      const resting = outfit.items.filter((item) => ["top", "bottom", "shoes", "layer"].includes(item.category))
+        .map((item) => ({ item, days: daysSince(lastItemWornDate(item)) })).filter((entry) => entry.days !== null && entry.days >= 21).sort((a, b) => b.days - a.days)[0];
+      if (resting) lines.push(`First time in ${resting.days >= 60 ? `${Math.round(resting.days / 30)} months` : `${Math.round(resting.days / 7)} weeks`} for the ${resting.item.name}.`);
+    }
+    return lines.slice(0, 2);
+  }
+
+  function skyFor(day) {
+    if (!day) return "plain";
+    if (day.snow) return "snow";
+    if (day.wet) return "rain";
+    if (!Number.isFinite(day.coldC)) return "plain";
+    if (day.warmC >= 26) return "hot";
+    return day.warmC <= 8 ? "cold" : "mild";
+  }
+
+  const WEATHER_ICONS = {
+    plain: `<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400"/>`,
+    rain: `<path d="M7 15a4 4 0 0 1 .4-8A5.500 5.500 0 0 1 18 8.500 3.300 3.300 0 0 1 17.500 15"/><path d="m9 17-1 3M13 17l-1 3M17 17l-1 3"/>`,
+    snow: `<path d="M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9M12 6.500 9.800 4.500M12 6.500l2.200-2M12 17.500l-2.200 2M12 17.500l2.200 2"/>`,
+    cold: `<path d="M10 13.500V5a2 2 0 1 1 4 0v8.500a4 4 0 1 1-4 0Z"/><path d="M12 16v1"/>`
+  };
+
+  function renderWeatherPill() {
+    const pill = $("#weatherPill");
+    const day = currentOutfit?.day && resultState !== "empty" ? currentOutfit.day : currentDay();
+    const sky = skyFor(day);
+    const context = currentEffectiveContext();
+    const unit = appState.settings.weather.unit;
+    const short = (value) => ContextEngine.formatTemperature(value, unit).replace(/[CF]$/, "");
+    const range = day && Number.isFinite(day.coldC) ? (Math.round(day.warmC - day.coldC) >= 2 ? `${short(day.coldC).replace("°", "")}–${short(day.warmC)}` : short(day.warmC)) : "";
+    const sign = day?.snow ? "Snow" : (day?.wet ? "Rain" : "");
+    const text = [range, sign].filter(Boolean).join(" · ") || (context.ignored ? "Weather off" : (appState.settings.weather.automatic ? "No weather yet" : "Add weather"));
+    pill.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${WEATHER_ICONS[{ rain: "rain", snow: "snow", cold: "cold" }[sky] || "plain"]}</svg><span>${escapeHtml(text)}</span>`;
+    pill.setAttribute("aria-label", `Weather: ${text}. Adjust`);
+    renderHours(day);
+  }
+
+  function renderHours(day) {
+    const strip = $("#hourStrip");
+    const hours = day?.hours || [];
+    strip.hidden = hours.length < 3;
+    if (strip.hidden) { strip.innerHTML = ""; return; }
+    const low = Math.min(...hours.map((hour) => hour.feelsC));
+    const span = Math.max(4, Math.max(...hours.map((hour) => hour.feelsC)) - low);
+    const count = Math.min(7, hours.length);
+    const shown = Array.from({ length: count }, (_, at) => hours[Math.round((at * (hours.length - 1)) / (count - 1))]);
+    strip.innerHTML = shown.map((hour) => `
+      <li><span>${escapeHtml(hourLabel(hour.hour))}</span><b style="--rise:${Math.round(((hour.feelsC - low) / span) * 26)}px" class="${hour.wet ? "is-wet" : ""}"></b><strong>${escapeHtml(ContextEngine.formatTemperature(hour.feelsC, appState.settings.weather.unit).replace(/[CF]$/, ""))}</strong>${hour.wet ? `<span class="visually-hidden">rain likely</span>` : ""}</li>`).join("");
+  }
+
+  // ------------------------------------------------------------------ swipe ---
+
+  function bindSwipe() {
+    const stage = $("#stage");
+    let start = null;
+    const reset = () => { stage.classList.remove("is-dragging"); stage.style?.setProperty?.("--drag", "0px"); start = null; };
+    stage.addEventListener("pointerdown", (event) => {
+      swipeMoved = false;
+      if (resultState !== "outfit" || washMode || event.button > 0) return;
+      start = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!start || event.pointerId !== start.id) return;
+      const x = event.clientX - start.x;
+      if (!swipeMoved && Math.abs(x) < 10) return;
+      if (!swipeMoved && Math.abs(event.clientY - start.y) > Math.abs(x)) { reset(); return; }
+      if (!swipeMoved) { swipeMoved = true; stage.classList.add("is-dragging"); stage.setPointerCapture?.(event.pointerId); }
+      const held = x > 0 && trailAt < 1 ? x * 0.25 : x;
+      stage.style.setProperty("--drag", `${held}px`);
+    });
+    const finish = (event) => {
+      if (!start || event.pointerId !== start.id) return;
+      const x = event.clientX - start.x;
+      const moved = swipeMoved;
+      reset();
+      if (moved && event.type === "pointerup") {
+        if (x < -56) generateAndRender({ mode: "reroll" });
+        else if (x > 56) showPrevious();
+      }
+      if (moved) setTimeout(() => { swipeMoved = false; }, 60);
+    };
+    stage.addEventListener("pointerup", finish);
+    stage.addEventListener("pointercancel", finish);
+  }
+
+  function showPrevious() {
+    if (trailAt < 1 || resultState !== "outfit") return;
+    trailAt -= 1;
+    const outfit = trail[trailAt];
+    if (!outfit.items.every((item) => isAvailable(findItem(item.id)))) { trail.splice(trailAt, 1); renderResult(); showToast("Part of that outfit is no longer available."); return; }
+    todayState().touched = true;
+    outfit.changedItemIds = [];
+    showOutfit(outfit, { direction: "back", record: false });
+  }
+
+  // ---------------------------------------------------------------- backups ---
+
+  function renderBackupReminder() {
+    const card = $("#backupReminder");
+    const status = Signals.backupStatus(signals, appState, Date.now());
+    const show = status.due && !loadIssue && resultState === "logged";
+    card.hidden = !show;
+    if (!show) { card.innerHTML = ""; return; }
+    const since = status.daysSince === null ? "Your closet lives only on this device." : `Your last backup was ${status.daysSince} days ago.`;
+    card.innerHTML = `<div><strong>Save a copy</strong><p>${escapeHtml(since)}</p></div><div class="reminder-actions"><button class="text-button" type="button" data-backup="later">Later</button><button class="secondary-button compact" type="button" data-backup="now">Back up</button></div>`;
+  }
+
+  function handleBackupReminder(event) {
+    const choice = event.target.closest("[data-backup]")?.dataset.backup;
+    if (choice === "now") exportBackup();
+    if (choice === "later") {
+      signals.backupSnoozedAt = new Date().toISOString();
+      saveSignals();
+      renderBackupReminder();
+    }
+  }
+
+  function renderPickerPanel() {
+    const panel = $("#pickerPanel");
+    if (!panel) return;
+    const rate = Signals.firstPickRate(signals, Date.now());
+    const taste = signals.taste || { choices: 0, needed: Signals.MIN_CHOICES };
+    const percent = (value) => `${Math.round(value * 100)}%`;
+    const tasteText = taste.active
+      ? `On. In tests on your own choices it was right ${percent(taste.tasteRate)} of the time. The standard picker was right ${percent(taste.standardRate)}.`
+      : (taste.choices < taste.needed
+        ? `Off. It has ${taste.choices} of the ${taste.needed} choices it needs for a first test.`
+        : `Off. It was tested on ${taste.tested} of your choices and did not beat the standard picker yet.`);
+    const warmth = signals.warmth?.active ? (signals.warmth.shift < 0 ? "You run warm, so it dresses you a little lighter." : "You run cold, so it dresses you a little warmer.") : "";
+    const backup = signals.lastBackupAt ? `Last backup ${formatShortDate(signals.lastBackupAt)}.` : "Never backed up on this device.";
+    panel.innerHTML = `
+      <div class="picker-score"><strong>${rate.days ? `${rate.first} of ${rate.days}` : "–"}</strong><span>${rate.days ? "days you wore the first pick, with one swap at most (last 14 days)" : "First-pick rate appears after your first logged day"}</span></div>
+      <div class="setting-note"><strong>Learning your taste</strong><p>${escapeHtml(tasteText)}${warmth ? ` ${escapeHtml(warmth)}` : ""}</p></div>`;
+    $("#backupStatus").textContent = backup;
+  }
+
+  function clearSignals() {
+    if (!window.confirm("Clear the picker's record of suggestions and taps? Your closet and outfit history stay.")) return;
+    const { washing, lastBackupAt } = signals;
+    signals = { ...Signals.fresh(), washing, lastBackupAt };
+    saveSignals();
+    renderSettings();
+    showToast("Picker record cleared.");
   }
 
   function renderCloset() {
     const list = $("#closetList");
     renderClosetFilterOptions();
+    renderWashShelf();
+    $("#categoryChips").innerHTML = [["all", "All"], ...CATEGORY_ORDER.filter((id) => appState.wardrobe.some((item) => item.category === id)).map((id) => [id, CATEGORY_PLURALS[id]])]
+      .map(([id, label]) => `<button class="category-chip" type="button" data-category-chip="${id}" aria-pressed="${closetFilters.category === id}">${escapeHtml(label)}</button>`).join("");
     const matchingItems = appState.wardrobe
       .filter((item) => closetFilters.status === "all" || item.status === closetFilters.status)
       .filter((item) => closetFilters.category === "all" || item.category === closetFilters.category)
@@ -1077,6 +1291,17 @@
       ? renderClosetGroup("Unavailable", unavailableItems, "unavailable")
       : "";
     list.innerHTML = `${archivedSection}${unavailableSection}${activeSection}`;
+  }
+
+  const CATEGORY_PLURALS = { top: "Tops", bottom: "Bottoms", shoes: "Shoes", layer: "Layers", belt: "Belts", socks: "Socks", accessory: "Extras" };
+
+  function renderWashShelf() {
+    const shelf = $("#washShelf");
+    const items = laundry();
+    shelf.hidden = !items.length;
+    shelf.innerHTML = items.length ? `
+      <div class="shelf-heading"><h3 id="washTitle">In the wash</h3><button class="text-button" type="button" data-clean="">All clean</button></div>
+      <div class="shelf-items">${items.map((item) => `<button class="shelf-item" type="button" data-clean="${escapeAttribute(item.id)}" aria-label="${escapeAttribute(`${item.name} is clean`)}">${renderGarmentTile(item)}<span>${escapeHtml(item.name)}</span></button>`).join("")}</div>` : "";
   }
 
   function renderManualLogOccasionOptions(includeLegacy) {
@@ -1168,23 +1393,15 @@
         </div>
         <div class="chip-row">${chips}</div>
         <div class="card-actions">
-          <button class="secondary-button edit-action" type="button" data-action="edit">Edit</button>
-          <button class="secondary-button" type="button" data-action="add-similar">Add Similar</button>
+          <button class="secondary-button compact edit-action" type="button" data-action="edit" aria-label="Edit ${escapeAttribute(item.name)}"><span>Edit</span></button>
+          <button class="secondary-button compact similar-action" type="button" data-action="add-similar" aria-label="Add similar to ${escapeAttribute(item.name)}"><span>Add Similar</span></button>
         </div>
       </article>
     `;
   }
 
   function renderGarmentTile(item = {}) {
-    const category = CATEGORIES[item.category] || SmartCloset.titleCase(item.category) || "Garment";
-    const icon = CATEGORY_ICON_PATHS[item.category] || `<path d="M5 4h10v12H5z"/>`;
-    const token = COLOR_SWATCH_TOKENS[normalizeTag(item.primaryColor)] || "custom";
-    const pattern = item.pattern && item.pattern !== "solid" ? item.pattern : "solid";
-    return `
-      <span class="closet-visual garment-tile" aria-hidden="true">
-        <span class="closet-category-icon" title="${escapeAttribute(category)}"><svg viewBox="0 0 20 20" focusable="false">${icon}</svg></span>
-        <span class="closet-color-swatch color-swatch-${escapeAttribute(token)} pattern-${escapeAttribute(pattern)}">${token === "custom" ? "?" : (pattern !== "solid" ? "≋" : "")}</span>
-      </span>`;
+    return `<span class="garment-tile" aria-hidden="true">${Art.piece(item)}</span>`;
   }
 
   function renderHistory() {
@@ -1200,6 +1417,8 @@
       const items = displayOutfitItems(record.itemIds.map((id) => snapshotOrItem(record, id)).filter(Boolean));
       return `
         <article class="history-card" data-log-id="${escapeAttribute(record.id)}">
+          <div class="history-figure" aria-hidden="true">${Art.figure(figureSlots({ ...slotsOf(items), items }))}</div>
+          <div class="history-body">
           <div class="history-topline">
             <div>
               <h3>${escapeHtml(formatLongDate(record.date))}</h3>
@@ -1215,6 +1434,7 @@
           </div>
           ${record.context ? `<p class="small-meta history-context">${escapeHtml(historyContextLabel(record.context))}</p>` : ""}
           ${record.note ? `<p class="history-note">${escapeHtml(record.note)}</p>` : ""}
+          </div>
         </article>
       `;
     }).join("");
@@ -1222,10 +1442,11 @@
 
   function historyContextLabel(context) {
     if (context.source === "ignored") return "Weather ignored";
-    const temperature = context.temperatureC === null ? "" : `${ContextEngine.formatTemperature(context.temperatureC, appState.settings.weather.unit)} · `;
-    const source = { current: "Current", cached: "Cached", manual: "Manual" }[context.source] || "Context";
-    const layer = context.automaticLayerRemoved ? " · Suggested layer removed" : (context.automaticLayerSuggested ? " · Layer suggested" : "");
-    return `${temperature}${source} · ${SmartCloset.titleCase(context.condition)}${layer}`;
+    const parts = [
+      context.temperatureC === null ? "" : ContextEngine.formatTemperature(context.temperatureC, appState.settings.weather.unit),
+      context.condition === "unknown" ? "" : SmartCloset.titleCase(context.condition), context.automaticLayerRemoved ? "Suggested layer left out" : ""
+    ].filter(Boolean);
+    return parts.join(" · ") || "Weather noted";
   }
 
   function renderInsightsOptions() {
@@ -1588,6 +1809,7 @@
     $("#defaultOccasionSelect").value = appState.settings.defaultOccasion;
     $("#appVersion").textContent = `App version ${APP_VERSION} · Data schema ${appState.schemaVersion}`;
     renderRecoveryDownloads();
+    renderPickerPanel();
     $("#settingsStats").innerHTML = `
       <div class="stat-card"><strong>${activeCount}</strong><span>Available</span></div>
       <div class="stat-card"><strong>${unavailableCount}</strong><span>Unavailable</span></div>
@@ -1633,6 +1855,7 @@
   }
 
   function renderWeatherControls() {
+    renderWeatherPill();
     const weather = appState.settings.weather;
     const freshness = ContextEngine.weatherFreshness(weather.cached, weatherNow());
     const effective = currentEffectiveContext();
@@ -1666,7 +1889,6 @@
     else if (!status && locationPermission === "unavailable") status = "Location is unavailable. Manual context remains available.";
     else if (!status) status = "No location request has been made.";
     $("#weatherStatus").textContent = status;
-    $("#weatherSummary").textContent = contextSummary(effective);
     renderWeatherStateCommunication(weather, freshness, effective);
   }
 
@@ -1685,34 +1907,28 @@
     const effective = generated ? currentOutfit.context : nextContext;
     $("#weatherPreferenceStatus").textContent = `Automatic Weather: ${preference}`;
     $("#weatherAvailabilityStatus").textContent = `Current conditions: ${availability}`;
-    $("#weatherEffectiveStatus").textContent = `${generated ? "This outfit used" : "Next roll will use"}: ${effectiveContextCommunication(effective)}`;
+    $("#weatherEffectiveStatus").textContent = `Dressed for ${effectiveContextCommunication(effective)}.`;
     let generateStatus = "";
     const automaticForNextRoll = contextSession.mode === "automatic" && !contextSession.ignore;
     if (weather.automatic && automaticForNextRoll && ["missing", "expired"].includes(freshness)) {
-      generateStatus = "Automatic Weather needs attention; generation will use the available fallback.";
+      generateStatus = "The local forecast isn't available, so this is dressed for a mild day. You can enter the weather below.";
     } else if (weather.automatic && automaticForNextRoll && freshness === "stale" && !nextContext?.active) {
       generateStatus = "Cached conditions are stale; Fit Roulette will try to refresh before generation.";
     } else if (!weather.automatic && nextContext?.source === "none") {
-      generateStatus = "No weather context is active. Manual Context remains available.";
+      generateStatus = "Turn on the local forecast in Weather settings, or enter the weather below.";
     }
     $("#weatherGenerateStatus").textContent = generateStatus;
   }
 
   function effectiveContextCommunication(context) {
-    if (context?.ignored) return "Ignored";
-    let label = "Neutral context";
-    if (context?.source === "current") label = "Current conditions";
-    else if (context?.source === "cached" && context.availability === "stale") label = "Accepted stale context";
-    else if (context?.source === "cached") label = "Cached conditions";
-    else if (context?.source === "manual") label = "Manual context";
-    if (context?.adjusted && label !== "Neutral context") return `Adjusted ${label.toLowerCase()}`;
-    return label;
-  }
-
-  function weatherResultLabel() {
-    const context = currentOutfit?.context;
-    if (!context || context.source === "none") return "";
-    return `<span class="weather-badge">${escapeHtml(contextSummary(context))}</span>`;
+    if (context?.ignored) return "any weather";
+    let label = "a mild day";
+    if (currentDay()?.source === "forecast") label = "today's forecast";
+    else if (context?.source === "current") label = "current conditions";
+    else if (context?.source === "cached" && context.availability === "stale") label = "an older reading";
+    else if (context?.source === "cached") label = "the last reading";
+    else if (context?.source === "manual") label = "the weather you entered";
+    return context?.adjusted && label !== "a mild day" ? `${label}, adjusted` : label;
   }
 
   function createContextSession() {
@@ -1766,6 +1982,7 @@
     weatherMessage = "";
     handleGenerationContextChange();
     renderWeatherControls();
+    repickQuietly();
   }
 
   function changeTemperatureUnit() {
@@ -1804,8 +2021,12 @@
     return false;
   }
 
+  // Never make someone wait on the network for an outfit. With a usable
+  // forecast the refresh runs in the background. Without one, wait briefly.
   function resolveAutomaticContextForGeneration() {
-    return ensureAutomaticWeather("generation");
+    const refresh = Promise.resolve(ensureAutomaticWeather("generation"));
+    if (currentDay()?.source === "forecast") { refresh.catch(() => {}); return null; }
+    return Promise.race([refresh, new Promise((resolve) => { setTimeout(resolve, 2500); })]);
   }
 
   function refreshWeather(options = {}) {
@@ -1834,6 +2055,7 @@
       if (!saveState()) throw Object.assign(new Error("Weather was fetched but could not be saved."), { code: "STORAGE_WRITE_FAILED" });
       weatherMessage = `Current conditions fetched ${formatContextTime(record.fetchedAt)}.`;
       handleGenerationContextChange();
+      refreshReadyOutfit();
       return true;
     } catch (error) {
       if (error?.code === "STORAGE_WRITE_FAILED") {
@@ -1886,20 +2108,6 @@
     }
     handleGenerationContextChange();
     renderWeatherControls();
-  }
-
-  function contextSummary(context) {
-    if (!context || context.source === "none") {
-      if (context?.availability === "expired") return "Expired";
-      if (context?.availability === "stale") return "Stale available";
-      return context?.mode === "automatic" ? "No current weather" : "Manual ready";
-    }
-    if (context.ignored) return "Ignored";
-    const temperature = context.effectiveTemperatureC === null ? "" : `${ContextEngine.formatTemperature(context.effectiveTemperatureC, appState.settings.weather.unit)} · `;
-    const source = context.source === "cached"
-      ? (context.availability === "stale" ? "Stale cached" : "Cached current")
-      : ({ current: "Current", manual: "Manual" }[context.source] || "Context");
-    return `${temperature}${source}${context.adjusted ? " · Adjusted" : ""}`;
   }
 
   function displayTemperatureValue(celsius, unit) {
@@ -2123,7 +2331,17 @@
     return Boolean(itemEditorBaseline && itemEditorSnapshot() !== itemEditorBaseline);
   }
 
+  // Draw the garment as it is being described.
+  function renderItemPreview() {
+    const category = $("#itemCategory").value || "top";
+    $("#itemPreview").innerHTML = Art.piece({
+      category, subtype: $("#itemSubtype").value, pattern: $("#itemPattern").value || "solid", primaryColor: colorControlValue("primary") || "gray",
+      secondaryColor: colorControlValue("secondary"), sleeveLength: $("#itemSleeveLength").value, bottomLength: $("#itemBottomLength").value
+    });
+  }
+
   function updateEditorDirtyState() {
+    renderItemPreview();
     updateBeforeUnloadGuard(isItemEditorDirty());
   }
 
@@ -3015,38 +3233,44 @@
     generateAndRender({ mode: "generate" });
   }
 
+  // The sheet for one piece: keep it, wash it, leave it out, or change it.
   function openSwapDialog(itemId, invoker = document.activeElement) {
-    if (!currentOutfit || currentOutfit.error || currentOutfit.buildAroundId === itemId) return;
-    const currentItem = currentOutfit.items.find((item) => item.id === itemId);
-    if (!currentItem) return;
-
-    const report = swapChoiceReport(currentItem);
-    const choices = report.eligible;
-    if (!choices.length) {
-      showToast(`No eligible replacements. ${report.excludedSummary}`);
-      return;
-    }
-
-    swapTargetItemId = currentItem.id;
+    if (!currentOutfit || currentOutfit.error || resultState !== "outfit") return;
+    const item = currentOutfit.items.find((entry) => entry.id === itemId);
+    if (!item) return;
+    const report = swapChoiceReport(item);
+    const locked = currentOutfit.buildAroundId === itemId;
+    swapTargetItemId = itemId;
     swapInvoker = invoker;
-    const swapLabel = currentOutfit.automaticLayerId === currentItem.id ? "Layer" : (CATEGORIES[currentItem.category] || "Item");
-    $("#swapDialogTitle").textContent = `Swap ${swapLabel}`;
-    $("#swapSummary").textContent = `${choices.length} eligible replacement${choices.length === 1 ? "" : "s"}. ${report.excludedSummary}`;
-    $("#swapChoices").innerHTML = choices.map((choice) => {
-      const replacement = choice.items.find((item) => item.id === choice.replacementId);
-      return `
-        <button class="swap-choice" type="button" data-replacement-id="${escapeAttribute(choice.replacementId)}">
-          <span>
-            <strong>${escapeHtml(replacement.name)}</strong>
-            <small>${escapeHtml(replacement.primaryColor || CATEGORIES[replacement.category])}</small>
-          </span>
-          <span aria-hidden="true">&rsaquo;</span>
-        </button>
-      `;
+    const worn = daysSince(lastItemWornDate(item));
+    const when = worn === null ? "Not worn yet" : (worn === 0 ? "Worn today" : (worn === 1 ? "Worn yesterday" : `Worn ${worn < 14 ? `${worn} days` : `${Math.round(worn / 7)} weeks`} ago`));
+    $("#swapDialogTitle").textContent = item.name;
+    $("#swapSummary").textContent = when;
+    $("#swapArt").innerHTML = Art.piece(item);
+    $("#pieceActions").innerHTML = [
+      ["lock", locked ? "Let it change" : "Keep this"],
+      ["wash", "In the wash"],
+      ...(removablePiece(item, currentOutfit) ? [["remove", "Leave it out"]] : []),
+      ["edit", "Edit"]
+    ].map(([action, label]) => `<button class="piece-action" type="button" data-piece-action="${action}">${PIECE_ICONS[action]}<span>${label}</span></button>`).join("");
+    $("#swapHeading").textContent = report.eligible.length ? "Wear instead" : "Nothing else fits here today";
+    $("#swapChoices").innerHTML = report.eligible.map((choice) => {
+      const replacement = choice.items.find((entry) => entry.id === choice.replacementId);
+      return `<button class="swap-choice" type="button" data-replacement-id="${escapeAttribute(choice.replacementId)}">${renderGarmentTile(replacement)}<span>${escapeHtml(replacement.name)}</span></button>`;
     }).join("");
     openDialog($("#swapDialog"));
     resetDialogScroll($("#swapDialog"));
     $("#swapDialogTitle").focus?.({ preventScroll: true });
+  }
+
+  function handlePieceAction(event) {
+    const action = event.target.closest("[data-piece-action]")?.dataset.pieceAction;
+    const itemId = swapTargetItemId;
+    if (!action || !itemId) return;
+    if (action === "lock") toggleLock(itemId);
+    else if (action === "wash") sendToWash(itemId);
+    else if (action === "remove") { closeSwapDialog({ restoreFocus: false }); removePiece(itemId); }
+    else { closeSwapDialog({ restoreFocus: false }); openItemDialog(itemId); }
   }
 
   function validSwapChoices(currentItem) {
@@ -3054,52 +3278,14 @@
   }
 
   function swapChoiceReport(currentItem) {
-    const occasionId = currentOutfit.occasion;
-    const swappingAutomaticLayer = currentOutfit.automaticLayerId === currentItem.id;
-    const excluded = { status: 0, occasion: 0, matching: 0 };
-    const eligible = appState.wardrobe
-      .filter((item) => item.id !== currentItem.id
-        && (swappingAutomaticLayer
-          ? hasAutomaticLayerRole(item)
-          : (item.category === currentItem.category
-            && (currentItem.category !== "top" || (item.layerRoles || []).includes("base")))))
-      .map((replacement) => {
-        if (!isAvailable(replacement)) {
-          excluded.status += 1;
-          return null;
-        }
-        if (!matchesOccasion(replacement, occasionId)) {
-          excluded.occasion += 1;
-          return null;
-        }
-        if (swappingAutomaticLayer && !isAutomaticLayerCandidate(replacement)) {
-          excluded.matching += 1;
-          return null;
-        }
-        const replaced = currentOutfit.items.map((item) => item.id === currentItem.id ? replacement : item);
-        const reconciled = reconcileBeltForOutfit(replaced, occasionId, currentOutfit.buildAroundId, {
-          dropOptionalBelt: currentOutfit.optionalBeltRemoved === true
-        });
-        const sockResolution = reconciled
-          ? reconcileSocksForOutfit(reconciled, occasionId, currentOutfit.buildAroundId)
-          : null;
-        if (!sockResolution || !isCompatibleOutfit(sockResolution.items, occasionId, currentOutfit.buildAroundId)) {
-          excluded.matching += 1;
-          return null;
-        }
-        return {
-          replacementId: replacement.id,
-          items: sortOutfitItems(sockResolution.items),
-          automaticLayerId: currentOutfit.automaticLayerId === currentItem.id ? replacement.id : currentOutfit.automaticLayerId,
-          automaticSockId: sockResolution.automaticSockId,
-          sockMessage: sockResolution.message,
-          score: scoreOutfit(sockResolution.items, occasionId, { buildAroundId: currentOutfit.buildAroundId, context: currentOutfit.context }) + sockResolution.scorePenalty
-        };
-      })
-      .filter(Boolean)
-      .sort((a, b) => b.score - a.score);
-    const details = Object.entries(excluded).filter(([, count]) => count).map(([reason, count]) => `${count} ${reason}`).join(", ");
-    return { eligible, excluded, excludedSummary: details ? `Excluded: ${details}.` : "No other items were excluded." };
+    const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId === currentItem.id ? "" : currentOutfit.buildAroundId);
+    const eligible = Stylist.alternatives(request, currentOutfit, currentItem.id).map((choice) => {
+      // A belt you took off stays off, unless the new bottoms need one.
+      const bottom = choice.items.find((item) => item.category === "bottom");
+      if (currentOutfit.optionalBeltRemoved && bottom?.beltMode === "optional") return { ...choice, items: choice.items.filter((item) => item.category !== "belt"), beltId: "" };
+      return choice;
+    });
+    return { eligible };
   }
 
   function handleSwapChoice(event) {
@@ -3118,35 +3304,27 @@
   }
 
   function applySwapChoice(previousItemId, choice) {
-    const previousItems = currentOutfit.items;
-    const nextBottom = choice.items.find((item) => item.category === "bottom");
-    const optionalBeltRemoved = currentOutfit.optionalBeltRemoved === true
-      && nextBottom?.beltMode === "optional"
-      && !choice.items.some((item) => item.category === "belt");
-    currentOutfit = {
-      ...currentOutfit,
-      items: choice.items,
-      score: choice.score,
-      automaticLayerId: choice.automaticLayerId || "",
-      automaticSockId: choice.automaticSockId || "",
-      sockMessage: choice.sockMessage || "",
-      optionalBeltRemoved,
-      changedItemIds: changedItemIds(previousItems, choice.items),
-      changeNote: describeDependentChanges(previousItems, choice.items)
-    };
-    resultState = "outfit";
-    swapTargetItemId = null;
+    const previous = currentOutfit;
+    const offered = validSwapChoices(previous.items.find((item) => item.id === previousItemId)).slice(0, 12).map((entry) => entry.replacementId);
+    const unlocked = previous.buildAroundId === previousItemId;
+    const next = dressUp(choice, previous.occasion, unlocked ? choice.replacementId : previous.buildAroundId);
+    Object.assign(next, {
+      changeNote: describeDependentChanges(previous.items, choice.items), automaticLayerRemoved: previous.automaticLayerRemoved,
+      optionalBeltRemoved: previous.optionalBeltRemoved && !choice.items.some((item) => item.category === "belt")
+    });
+    if (unlocked) renderBuildAroundOptions({ selectedItemId: choice.replacementId });
+    todayState().touched = true;
+    Signals.record(signals, { type: "swap", out: previousItemId, in: choice.replacementId, offered, ...signalFor(next) });
     closeSwapDialog({ restoreFocus: false });
-    trackCurrentOutfitInSession();
-    renderResult();
-    renderRerollSessionStatus();
-    scrollResultIntoView();
-    flashChangedRows();
-    const changedItem = currentOutfit.items.find((item) => item.id === choice.replacementId);
-    const replacementRow = $$('[data-result-item-id]').find((row) => row.dataset.resultItemId === choice.replacementId);
-    const replacementAction = replacementRow?.querySelector?.('[data-result-action="swap"]');
-    (replacementAction || $("#outfitResult"))?.focus?.({ preventScroll: true });
-    showToast(changedItem ? `Swapped to ${changedItem.name}.` : "Item swapped.");
+    showOutfit(next, { direction: "swap", previous, record: false });
+    rerollSession.seen.add(next.signature);
+    rerollSession.seenOutfits.push(next);
+    trail = trail.slice(0, trailAt);
+    trail.push(next);
+    trailAt = trail.length - 1;
+    const row = $$("[data-result-item-id]").find((entry) => entry.dataset.resultItemId === choice.replacementId);
+    (row?.querySelector?.("[data-result-action='swap']") || $("#outfitResult"))?.focus?.({ preventScroll: true });
+    showToast(`Swapped to ${next.items.find((item) => item.id === choice.replacementId)?.name || "that piece"}.`);
   }
 
   function closeSwapDialog(options = {}) {
@@ -3181,9 +3359,136 @@
     showToast("Item permanently deleted.");
   }
 
-  // Result transitions are intentionally centralized: Generate starts a new
-  // viewed-fit session, while Reroll continues the current context. Both clear
-  // any prior logged/confirmation state and make the next result loggable once.
+  // ------------------------------------------------------------------ Today ---
+
+  // Today's suggestion is a suggestion. It lives in the picker's own record,
+  // never in outfit history, until you press "Wear it".
+  function todayState() {
+    const date = dateOnly(new Date());
+    if (signals.today?.date !== date) {
+      signals.today = { date, occasion: usualOccasion(), status: "ready", logId: "", touched: false, lockedId: "", warmthShift: 0, formalityShift: 0, items: [], seen: [] };
+    }
+    return signals.today;
+  }
+
+  function saveSignals() {
+    return Signals.save(localStorage, signals);
+  }
+
+  // The occasion you usually log on this weekday, or your default.
+  function usualOccasion() {
+    const fallback = validOccasion(appState.settings.defaultOccasion);
+    const weekday = new Date().getDay();
+    const since = Date.now() - 70 * 86400000;
+    const recent = appState.history.filter((entry) => {
+      const time = Date.parse(entry.date);
+      return time > since && new Date(`${dateOnly(entry.date)}T12:00:00`).getDay() === weekday;
+    }).map((entry) => entry.occasion);
+    if (recent.length < 4) return fallback;
+    const counts = recent.reduce((map, id) => map.set(id, (map.get(id) || 0) + 1), new Map());
+    const [best, count] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    return count / recent.length >= 0.7 && OCCASION_ORDER.includes(best) ? best : fallback;
+  }
+
+  function currentDay() {
+    return ContextEngine.deriveDay({ context: currentEffectiveContext(), cachedWeather: appState.settings.weather.cached, now: weatherNow() });
+  }
+
+  function stylistRequest(occasionId, buildAroundId = "") {
+    const today = todayState();
+    const legacy = appState.wardrobe.some((item) => item.legacyFallback);
+    return {
+      wardrobe: appState.wardrobe, history: appState.history, pairRelationships: appState.pairRelationships, bannedCombos: appState.bannedCombos,
+      occasion: occasionId, lockedId: buildAroundId, day: currentDay(), now: Date.now(),
+      warmthShift: today.warmthShift + (signals.warmth?.shift || 0), formalityShift: today.formalityShift,
+      quiet: Signals.quietOutfits(signals, Date.now()),
+      taste: signals.taste?.active ? { weights: signals.taste.weights } : null,
+      legacyPair: legacy ? (a, b) => SmartCloset.legacyPair(a, b).score : null,
+      legacyBlocked: legacy ? (a, b) => SmartCloset.legacyPair(a, b).blocked : null
+    };
+  }
+
+  // Have an outfit on screen as soon as the app opens. Uses the saved forecast,
+  // so it needs no network and no tap.
+  function prepareToday() {
+    if (currentOutfit || resultState !== "empty" || !appState.setup?.completed || loadIssue) return;
+    const today = todayState();
+    if (today.status === "worn") {
+      const record = appState.history.find((entry) => entry.id === today.logId);
+      const items = record ? record.itemIds.map((id) => snapshotOrItem(record, id)).filter((item) => item.category) : [];
+      if (items.length) {
+        currentOutfit = dressUp({ ...slotsOf(items), items }, record.occasion, "");
+        resultState = "logged";
+        renderResult();
+        return;
+      }
+      today.status = "ready";
+      today.logId = "";
+    }
+    if ([...$("#occasionSelect").options].some((option) => option.value === today.occasion)) $("#occasionSelect").value = today.occasion;
+    const saved = today.items.map(findItem);
+    const restored = saved.length && saved.every((item) => item && isAvailable(item))
+      ? Stylist.evaluate(stylistRequest(today.occasion, today.lockedId), saved, "") : null;
+    if (restored) {
+      if (today.lockedId) renderBuildAroundOptions({ selectedItemId: today.lockedId });
+      showOutfit(dressUp(restored, today.occasion, today.lockedId), { silent: true });
+      return;
+    }
+    performGenerationAndRender({ mode: "generate", silent: true });
+  }
+
+  // New weather can make the waiting outfit wrong. Replace it only if you have
+  // not touched it, and only when the new one is clearly better.
+  function refreshReadyOutfit() {
+    const today = todayState();
+    if (resultState !== "outfit" || !currentOutfit || currentOutfit.error || today.touched) { renderResult(); return; }
+    const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId || "");
+    const now = Stylist.evaluate(request, currentOutfit.items, "");
+    const best = Stylist.pick(request).outfits[0];
+    const unfit = currentOutfit.items.some((item) => Stylist.unfit(item, Stylist.rules(request.day, request.occasion)));
+    if (best && (!now || unfit || best.score - now.score > 10)) {
+      rerollSession = createRerollSession();
+      showOutfit(dressUp(best, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note: "Updated for the latest forecast." });
+    } else if (now) {
+      currentOutfit = dressUp(now, currentOutfit.occasion, currentOutfit.buildAroundId || "");
+      renderResult();
+    }
+  }
+
+  function slotsOf(items) {
+    const slots = Stylist.assign(items) || {};
+    return {
+      topId: slots.top?.id || "", midId: slots.mid?.id || "", shellId: slots.shell?.id || "",
+      beltId: items.find((item) => item.category === "belt")?.id || "", signature: Stylist.signatureOf(items), coreSignature: Stylist.signatureOf(items),
+      clo: 0, baseClo: 0, formality: 0, missing: []
+    };
+  }
+
+  // Add what the screen and the log need to know to a picked outfit.
+  function dressUp(outfit, occasionId, buildAroundId) {
+    const day = currentDay();
+    const context = loggableContext(day);
+    const layerId = [outfit.shellId, outfit.midId].find((id) => id && id !== buildAroundId) || "";
+    const need = day && Number.isFinite(day.coldC) ? Stylist.needOf(Stylist.rules(day, occasionId), 0).cold : null;
+    return {
+      ...outfit, occasion: occasionId, buildAroundId: buildAroundId || "", context, day,
+      automaticLayerId: layerId, automaticLayerSuggested: Boolean(layerId), automaticLayerRemoved: false, optionalBeltRemoved: false,
+      contextAssessment: { clo: outfit.clo, need, shortfall: need === null ? 0 : Math.max(0, Math.round((need - outfit.clo) * 100) / 100), sufficient: need === null || need - outfit.clo <= 0.25 },
+      sockMessage: (outfit.missing || []).includes("socks") ? "No compatible socks are available for these shoes." : "", changeNote: "", notices: outfit.notices || []
+    };
+  }
+
+  // History records the weather in effect. When only the forecast is usable,
+  // record its current hour.
+  function loggableContext(day) {
+    const context = currentEffectiveContext();
+    if (context.active || context.ignored || day?.source !== "forecast") return context;
+    return {
+      ...context, active: true, source: "cached", availability: "forecast", reportedTemperatureC: day.nowC, apparentTemperatureC: day.nowC, effectiveTemperatureC: day.nowC,
+      condition: day.snow ? "snow" : (day.wet ? "rain" : "unknown"), precipitationBucket: day.wet ? "light" : "none", windBucket: day.windy ? "windy" : "calm"
+    };
+  }
+
   function generateAndRender(options = {}) {
     if (generationPromise) return generationPromise;
     setGenerationBusy(true, options.mode === "reroll" ? "Finding another fit…" : "Building your fit…");
@@ -3193,7 +3498,6 @@
         weatherMessage = `${error?.message || "Weather could not be resolved."} Automatic weather remains enabled; using the available fallback.`;
         renderWeatherControls();
       })
-      .then(yieldForGenerationPaint)
       .then(() => performGenerationAndRender(options))
       .then((outfit) => {
         $("#generationStatus").textContent = outfit?.error ? "No fit matched these settings." : "Fit ready.";
@@ -3214,721 +3518,391 @@
     if (message) $("#generationStatus").textContent = message;
   }
 
-  function yieldForGenerationPaint() {
-    return new Promise((resolve) => {
-      if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => resolve());
-      else setTimeout(resolve, 0);
-    });
-  }
-
   function performGenerationAndRender(options = {}) {
     const mode = options.mode === "reroll" ? "reroll" : "generate";
     const occasionId = $("#occasionSelect").value;
     const buildAroundId = $("#buildAroundSelect").value;
-    const previousOutfit = currentOutfit && !currentOutfit.error ? currentOutfit : null;
-    const previousItems = previousOutfit?.items || [];
-    beginResultTransition(mode);
-    currentOutfit = pickOutfit(occasionId, buildAroundId, {
-      mode,
-      currentSignature: previousItems.length ? comboKey(previousItems.map((item) => item.id)) : ""
-    });
-    resultState = currentOutfit?.error ? "error" : "outfit";
-    if (!currentOutfit.error) {
-      currentOutfit.changedItemIds = mode === "reroll"
-        ? changedItemIds(previousItems, currentOutfit.items)
-        : currentOutfit.items.map((item) => item.id);
-      currentOutfit.changeNote = mode === "reroll"
-        ? describeDependentChanges(previousItems, currentOutfit.items)
-        : "";
+    const previous = currentOutfit && !currentOutfit.error ? currentOutfit : null;
+    const today = todayState();
+    if (mode === "generate") {
+      rerollSession = createRerollSession();
+      if (!options.keepShifts) Object.assign(today, { warmthShift: 0, formalityShift: 0, seen: [] });
+    } else if (previous && resultState === "outfit" && !options.reason) {
+      Signals.record(signals, { type: "another", ...signalFor(previous) });
+      today.touched = true;
     }
-    renderResult();
-    renderRerollSessionStatus();
-    scrollResultIntoView();
-    flashChangedRows();
+    const outfit = pickOutfit(occasionId, buildAroundId, { limits: options.limits });
+    if (outfit.error && previous && options.limits) return { ...outfit, kept: true };
+    showOutfit(outfit, { silent: options.silent, direction: mode === "reroll" ? "next" : "", previous });
     return currentOutfit;
   }
 
-  function beginResultTransition(mode) {
-    resultState = "empty";
+  // Put an outfit on screen and remember it as today's suggestion.
+  function showOutfit(outfit, { silent = false, note = "", direction = "", previous = null, record = true } = {}) {
+    currentOutfit = outfit;
     logInProgress = false;
-    if (mode === "generate") {
-      rerollSession = createRerollSession();
+    resultState = outfit.error ? "error" : "outfit";
+    washMode = false;
+    if (!outfit.error) {
+      const today = todayState();
+      const ids = outfit.items.map((item) => item.id);
+      const repeat = today.items.join("|") === ids.join("|");
+      Object.assign(today, { occasion: outfit.occasion, lockedId: outfit.buildAroundId || "", items: ids, status: "ready", logId: "" });
+      if (!repeat && record) {
+        today.seen.push(ids);
+        Signals.record(signals, { type: "shown", place: today.seen.length, ...signalFor(outfit) });
+        trail = trail.slice(0, trailAt + 1);
+        trail.push(outfit);
+        trailAt = trail.length - 1;
+      } else if (!trail.length) { trail = [outfit]; trailAt = 0; }
+      currentOutfit.changedItemIds = previous ? changedItemIds(previous.items, outfit.items) : ids;
+      if (note) currentOutfit.changeNote = note;
+      saveSignals();
     }
+    renderResult({ direction: silent ? "first" : (direction || "swap") });
+  }
+
+  function signalFor(outfit) {
+    const day = outfit.day;
+    return {
+      occasion: outfit.occasion, items: outfit.items.map((item) => item.id), clo: outfit.clo,
+      ...(day && Number.isFinite(day.coldC) ? { coldC: day.coldC, warmC: day.warmC } : {}), ...(day?.wet ? { wet: true } : {})
+    };
   }
 
   function pickOutfit(occasionId, buildAroundId, options = {}) {
-    const occasion = OCCASIONS[occasionId];
-    if (!occasion) {
-      return { error: "Choose an occasion." };
-    }
-
+    if (!OCCASIONS[occasionId]) return { error: "Choose an occasion." };
     const buildAround = buildAroundId ? findItem(buildAroundId) : null;
-    if (buildAroundId && (!buildAround || !isAvailable(buildAround))) {
-      return { error: "That build-around item is not available." };
-    }
-
-    if (buildAround && !matchesOccasion(buildAround, occasionId)) {
-      return { error: "That item is explicitly excluded from this occasion." };
-    }
+    if (buildAroundId && (!buildAround || !isAvailable(buildAround))) return { error: "That build-around item is not available." };
+    if (buildAround && !matchesOccasion(buildAround, occasionId)) return { error: "That item is explicitly excluded from this occasion." };
 
     const contextKey = generationContextKey(occasionId, buildAroundId);
     if (rerollSession.contextKey !== contextKey) {
+      const { seen, seenOutfits, keep } = rerollSession;
       rerollSession = createRerollSession(contextKey);
+      if (keep) Object.assign(rerollSession, { seen, seenOutfits });
+    }
+    if (!rerollSession.result || options.limits) {
+      rerollSession.result = Stylist.pick({ ...stylistRequest(occasionId, buildAroundId), limits: options.limits });
+      rerollSession.limited = Boolean(options.limits);
+    }
+    const result = rerollSession.result;
+    let pool = result.outfits;
+    if (rerollSession.maxLayers !== null) pool = pool.filter((outfit) => Number(Boolean(outfit.midId)) + Number(Boolean(outfit.shellId)) <= rerollSession.maxLayers);
+    rerollSession.poolSize = pool.length;
+    if (!pool.length) {
+      if (options.limits) rerollSession.result = null;
+      return { error: noOutfitMessage(result, occasionId), code: result.error || "rules" };
     }
 
-    if (!rerollSession.candidates.length) {
-      rerollSession.candidates = buildCandidatePool(occasion, buildAround);
-      rerollSession.poolSize = rerollSession.candidates.length;
+    let choice = Stylist.next(pool, rerollSession.seenOutfits);
+    if (!choice) {
+      rerollSession.repeatsEnabled = true;
+      rerollSession.message = pool.length === 1 ? "Only one valid outfit matches these settings." : `You've seen all ${pool.length} valid outfits for these settings. Repeats are now allowed.`;
+      const current = rerollSession.seenOutfits.at(-1);
+      rerollSession.seenOutfits = current && pool.length > 1 ? [current] : [];
+      choice = Stylist.next(pool, rerollSession.seenOutfits) || pool[0];
     }
-
-    const ranked = rerollSession.candidates;
-    if (!ranked.length) {
-      return { error: "No eligible fit found. Review item status, occasion eligibility, or Never pair settings." };
-    }
-
-    const unseen = ranked.filter((candidate) => !rerollSession.seen.has(candidate.signature));
-    let choice;
-    if (unseen.length) {
-      const freshAlternatives = unseen.filter((candidate) => candidate.signature !== options.currentSignature);
-      choice = chooseCandidate(freshAlternatives.length ? freshAlternatives : unseen);
-      rerollSession.seen.add(choice.signature);
-      if (rerollSession.seen.size >= rerollSession.poolSize && rerollSession.poolSize > 1) {
-        rerollSession.repeatsEnabled = true;
-        rerollSession.message = `You've seen all ${rerollSession.poolSize} valid outfits for these settings. Repeats are now allowed.`;
-      }
-      return cloneCandidate(choice);
-    }
-
-    rerollSession.repeatsEnabled = true;
-    if (ranked.length === 1) {
-      rerollSession.message = "Only one valid outfit matches these settings.";
-      rerollSession.seen.add(ranked[0].signature);
-      return cloneCandidate(ranked[0]);
-    }
-
-    rerollSession.message = `You've seen all ${ranked.length} valid outfits for these settings. Repeats are now allowed.`;
-    const alternatives = ranked.filter((candidate) => candidate.signature !== options.currentSignature);
-    choice = chooseCandidate(alternatives.length ? alternatives : ranked);
-    return cloneCandidate(choice);
+    rerollSession.seen.add(choice.signature);
+    rerollSession.seenOutfits.push(choice);
+    return dressUp({ ...choice, items: [...choice.items], notices: result.notices }, occasionId, buildAroundId);
   }
 
-  function buildCandidatePool(occasion, buildAround) {
-    // Inputs cannot be edited by event handlers while this sync call is on-stack.
-    const previous = generationScoringCache;
-    generationScoringCache = { scores: new Map(), semantic: new Map(), ages: new Map(), day: "" };
-    try {
-      return buildCandidatePoolUncached(occasion, buildAround);
-    } finally {
-      generationScoringCache = previous;
+  function noOutfitMessage(result, occasionId) {
+    const label = OCCASIONS[occasionId].label;
+    if (result.error === "missing") {
+      const names = { top: "a top", bottom: "bottoms", shoes: "shoes" };
+      const list = result.missing.map((slot) => names[slot]);
+      return `No eligible fit found. Your closet needs ${list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]} for ${label}.`;
     }
-  }
-
-  function buildCandidatePoolUncached(occasion, buildAround) {
-    const candidates = new Map();
-    for (let i = 0; i < 700; i += 1) {
-      const outfit = randomOutfit(occasion, buildAround);
-      addScoredCandidate(candidates, outfit, occasion.id, buildAround?.id || "");
-    }
-
-    enumerateOutfits(occasion, buildAround, 2200).forEach((outfit) => {
-      addScoredCandidate(candidates, outfit, occasion.id, buildAround?.id || "");
-    });
-    const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
-    return ranked.some((candidate) => !candidate.sockMessage)
-      ? ranked.filter((candidate) => !candidate.sockMessage)
-      : ranked;
-  }
-
-  function chooseCandidate(ranked) {
-    const topPool = ranked.slice(0, Math.min(5, ranked.length));
-    const index = Math.floor(Math.pow(Math.random(), 1.7) * topPool.length);
-    return topPool[index];
-  }
-
-  function cloneCandidate(candidate) {
-    return {
-      ...candidate,
-      items: [...candidate.items],
-      context: candidate.context ? { ...candidate.context } : null
-    };
-  }
-
-  function addScoredCandidate(map, outfit, occasionId, buildAroundId) {
-    if (!outfit || !outfit.length) return;
-    if (buildAroundId && !outfit.some((item) => item.id === buildAroundId)) return;
-    if (!isCompatibleOutfit(outfit, occasionId, buildAroundId)) return;
-    const sockResolution = reconcileSocksForOutfit(outfit, occasionId, buildAroundId);
-    if (!sockResolution || !isCompatibleOutfit(sockResolution.items, occasionId, buildAroundId)) return;
-    const context = currentEffectiveContext();
-    const variants = [{
-      items: sortOutfitItems(sockResolution.items),
-      automaticLayerId: "",
-      automaticSockId: sockResolution.automaticSockId,
-      sockMessage: sockResolution.message,
-      sockScorePenalty: sockResolution.scorePenalty
-    }];
-    if (ContextEngine.shouldConsiderLayer(sockResolution.items, context)) {
-      const layerChoice = (getGenerationIndexes().automaticLayersByOccasion.get(occasionId) || [])
-        .filter((item) => !sockResolution.items.some((selected) => selected.id === item.id))
-        .map((layer) => sortOutfitItems([...sockResolution.items, layer]))
-        .filter((items) => isCompatibleOutfit(items, occasionId, buildAroundId))
-        .sort((a, b) => scoreOutfit(b, occasionId, { buildAroundId, context }) - scoreOutfit(a, occasionId, { buildAroundId, context }))[0];
-      if (layerChoice) {
-        const automaticLayer = layerChoice.find((item) => !sockResolution.items.some((base) => base.id === item.id));
-        variants.push({
-          items: layerChoice,
-          automaticLayerId: automaticLayer?.id || "",
-          automaticSockId: sockResolution.automaticSockId,
-          sockMessage: sockResolution.message,
-          sockScorePenalty: sockResolution.scorePenalty
-        });
-      }
-    }
-    variants.forEach((variant) => addCandidateVariant(map, variant, occasionId, buildAroundId, context));
-  }
-
-  function addCandidateVariant(map, variant, occasionId, buildAroundId, context) {
-    const key = comboKey(variant.items.map((item) => item.id));
-    if (map.has(key)) return;
-    const assessment = ContextEngine.scoreOutfitContext(variant.items, context);
-    map.set(key, {
-      signature: key,
-      occasion: occasionId,
-      buildAroundId,
-      items: variant.items,
-      automaticLayerId: variant.automaticLayerId,
-      automaticSockId: variant.automaticSockId || "",
-      sockMessage: variant.sockMessage || "",
-      automaticLayerSuggested: Boolean(variant.automaticLayerId),
-      automaticLayerRemoved: false,
-      context: { ...context },
-      contextAssessment: assessment,
-      score: scoreOutfit(variant.items, occasionId, { buildAroundId, context }) + (variant.sockScorePenalty || 0)
-    });
+    if (result.error === "limits") return "Nothing else fits that for today.";
+    return "No eligible fit found. Review item status, occasion eligibility, or Never pair settings.";
   }
 
   function createRerollSession(contextKey = "") {
-    return {
-      contextKey,
-      candidates: [],
-      seen: new Set(),
-      poolSize: 0,
-      repeatsEnabled: false,
-      message: "",
-      automaticLayerSuppressed: false
-    };
+    return { contextKey, result: null, limited: false, seen: new Set(), seenOutfits: [], poolSize: 0, repeatsEnabled: false, message: "", maxLayers: null, keep: false };
   }
 
   function generationContextKey(occasionId = $("#occasionSelect").value, buildAroundId = $("#buildAroundSelect").value) {
-    const effectiveContext = currentEffectiveContext();
-    const wardrobeContext = appState.wardrobe
-      .filter(isAvailable)
-      .map((item) => ({
-        id: item.id,
-        category: item.category,
-        subtype: item.subtype,
-        occasions: item.occasions,
-        formality: item.formality,
-        primaryColor: item.primaryColor,
-        secondaryColor: item.secondaryColor,
-        pattern: item.pattern,
-        sleeveLength: item.sleeveLength,
-        bottomLength: item.bottomLength,
-        preference: item.preference,
-        legacyFallback: item.legacyFallback,
-        legacyMatching: item.legacyFallback ? item.legacyMatching : undefined,
-        beltMode: item.beltMode,
-        warmth: item.warmth,
-        rainPolicy: item.rainPolicy,
-        layerRoles: item.layerRoles,
-        rainProtection: item.rainProtection,
-        windProtection: item.windProtection
-      }));
+    const today = todayState();
+    const wardrobeContext = appState.wardrobe.filter(isAvailable).map((item) => [
+      item.id, item.category, item.subtype, item.occasions, item.formality, item.primaryColor, item.secondaryColor, item.pattern, item.sleeveLength, item.bottomLength, item.preference,
+      item.legacyFallback ? item.legacyMatching : 0, item.beltMode, item.warmth, item.rainPolicy, item.layerRoles, item.rainProtection, item.windProtection
+    ]);
     return JSON.stringify({
-      occasionId,
-      buildAroundId,
-      context: effectiveContext,
+      occasionId, buildAroundId, day: currentDay(), shifts: [today.warmthShift, today.formalityShift],
       bannedCombos: appState.bannedCombos.map((combo) => comboKey(combo.itemIds)).sort(),
       pairRelationships: appState.pairRelationships.map((record) => `${record.type}:${record.itemIds.join("|")}`).sort(),
-      history: appState.history.map((record) => `${record.id}:${record.date}:${comboKey(record.itemIds)}`).sort(),
+      history: [appState.history.length, ...appState.history.slice(0, 60).map((record) => `${record.id}:${record.date}:${comboKey(record.itemIds)}`)],
       wardrobeContext
     });
   }
 
-  function trackCurrentOutfitInSession() {
-    if (!currentOutfit || currentOutfit.error || resultState !== "outfit") return;
-    const contextKey = generationContextKey(currentOutfit.occasion, currentOutfit.buildAroundId || "");
-    if (rerollSession.contextKey !== contextKey) {
-      rerollSession = createRerollSession(contextKey);
-    }
-    const signature = comboKey(currentOutfit.items.map((item) => item.id));
-    if (!rerollSession.candidates.some((candidate) => candidate.signature === signature)) {
-      rerollSession.candidates.push({
-        signature,
-        occasion: currentOutfit.occasion,
-        buildAroundId: currentOutfit.buildAroundId || "",
-        items: [...currentOutfit.items],
-        score: currentOutfit.score,
-        automaticLayerId: currentOutfit.automaticLayerId || "",
-        automaticLayerSuggested: currentOutfit.automaticLayerSuggested === true,
-        automaticLayerRemoved: currentOutfit.automaticLayerRemoved === true,
-        context: currentOutfit.context ? { ...currentOutfit.context } : currentEffectiveContext()
-      });
-      rerollSession.poolSize = rerollSession.candidates.length;
-    }
-    rerollSession.seen.add(signature);
-    if (rerollSession.poolSize > 1 && rerollSession.seen.size >= rerollSession.poolSize) {
-      rerollSession.repeatsEnabled = true;
-      rerollSession.message = `You've seen all ${rerollSession.poolSize} valid outfits for these settings. Repeats are now allowed.`;
-    }
+  // ------------------------------------------------------- one-tap reasons ---
+
+  function handleReason(event) {
+    const button = event.target.closest("[data-reason]");
+    if (!button || !currentOutfit || currentOutfit.error || resultState !== "outfit") return;
+    rejectOutfit(button.dataset.reason);
   }
 
-  function renderRerollSessionStatus() {
-    const status = $("#rerollSessionStatus");
-    const resetButton = $("#resetViewedFitsBtn");
-    if (!currentOutfit || currentOutfit.error || resultState !== "outfit") {
-      status.hidden = true;
-      return;
+  function rejectOutfit(reason) {
+    if (reason === "wash") { setWashMode(!washMode); return; }
+    const outfit = currentOutfit;
+    const today = todayState();
+    const before = { warmthShift: today.warmthShift, formalityShift: today.formalityShift };
+    const limits = {};
+    if (reason === "too_warm") { today.warmthShift = clampShift(today.warmthShift - 0.15, 0.6); limits.maxClo = outfit.clo - 0.07; }
+    if (reason === "too_cold") { today.warmthShift = clampShift(today.warmthShift + 0.15, 0.6); limits.minClo = outfit.clo + 0.07; }
+    if (reason === "too_dressy") { today.formalityShift = clampShift(today.formalityShift - 0.5, 1.5); limits.maxFormality = outfit.formality - 0.2; }
+    if (reason === "too_casual") { today.formalityShift = clampShift(today.formalityShift + 0.5, 1.5); limits.minFormality = outfit.formality + 0.2; }
+    today.touched = true;
+    Signals.record(signals, { type: "reject", reason, ...signalFor(outfit) });
+    rerollSession.keep = true;
+    const label = OCCASIONS[outfit.occasion].label;
+    const result = performGenerationAndRender({ mode: "reroll", reason, limits: reason === "dislike" ? undefined : limits });
+    rerollSession.keep = false;
+    if (result.kept) {
+      Object.assign(today, before);
+      rerollSession = createRerollSession();
+      showToast({
+        too_warm: `That's the lightest ${label} outfit for today.`, too_cold: `That's the warmest ${label} outfit you have.`,
+        too_dressy: `That's the most relaxed ${label} outfit for today.`, too_casual: `That's the dressiest ${label} outfit for today.`
+      }[reason] || "Nothing else fits today.");
+    } else if (reason === "dislike") {
+      showToast("Noted. You won't see it for a month.", { label: "Never again", run: () => banOutfit(outfit) });
+    } else {
+      showToast({ too_warm: "Lighter.", too_cold: "Warmer.", too_dressy: "More relaxed.", too_casual: "Dressier." }[reason]);
     }
-    const contextKey = generationContextKey(currentOutfit.occasion, currentOutfit.buildAroundId || "");
-    if (rerollSession.contextKey !== contextKey || !rerollSession.poolSize) {
-      status.hidden = true;
-      return;
-    }
-
-    const viewedCount = Math.min(rerollSession.seen.size, rerollSession.poolSize);
-    let text = `${viewedCount} of ${rerollSession.poolSize} combinations viewed`;
-    if (rerollSession.poolSize === 1) {
-      text = rerollSession.message || "Only one valid outfit matches these settings.";
-    } else if (rerollSession.repeatsEnabled) {
-      text = `All ${rerollSession.poolSize} valid combinations viewed - repeats enabled`;
-    }
-    $("#rerollSessionText").textContent = text;
-    resetButton.hidden = rerollSession.poolSize <= 1;
-    status.hidden = false;
+    saveSignals();
   }
 
-  function resetViewedFits() {
-    if (!currentOutfit || currentOutfit.error) return;
-    const contextKey = generationContextKey(currentOutfit.occasion, currentOutfit.buildAroundId || "");
-    const candidates = rerollSession.contextKey === contextKey ? rerollSession.candidates : [];
-    const automaticLayerSuppressed = rerollSession.automaticLayerSuppressed === true;
-    rerollSession = createRerollSession(contextKey);
-    rerollSession.candidates = candidates;
-    rerollSession.poolSize = candidates.length;
-    rerollSession.automaticLayerSuppressed = automaticLayerSuppressed;
-    trackCurrentOutfitInSession();
-    renderRerollSessionStatus();
-    showToast("Viewed fits reset.");
+  function clampShift(value, limit) {
+    return Math.round(Math.max(-limit, Math.min(limit, value)) * 100) / 100;
   }
 
-  function randomOutfit(occasion, buildAround) {
-    const slots = slotsForAttempt(occasion, buildAround, true);
-    const selected = [];
-    const usedIds = new Set();
-
-    for (const slot of slots) {
-      let pool = candidateItems(slot, occasion.id).filter((item) => !usedIds.has(item.id));
-      if (buildAround && slotAcceptsItem(slot, buildAround)) {
-        pool = [buildAround];
-      }
-      if (!pool.length && slot.categories.includes("belt")) continue;
-      if (!pool.length) return null;
-      const item = pool[Math.floor(Math.random() * pool.length)];
-      selected.push(item);
-      usedIds.add(item.id);
-    }
-
-    if (buildAround && !usedIds.has(buildAround.id)) {
-      selected.push(buildAround);
-    }
-
-    return reconcileBeltForOutfit(uniqueItems(selected), occasion.id, buildAround?.id || "");
+  function setWashMode(on) {
+    washMode = on;
+    renderResult();
+    if (on) $(".piece-button")?.focus?.({ preventScroll: true });
   }
 
-  function enumerateOutfits(occasion, buildAround, maxCombos) {
-    const slotPlans = [
-      slotsForAttempt(occasion, buildAround, false),
-      slotsForAttempt(occasion, buildAround, true)
-    ];
-    const results = [];
-
-    for (const slots of slotPlans) {
-      walkSlots(0, [], new Set(), slots);
-      if (results.length >= maxCombos) break;
+  // Take one piece out until it is clean, and keep the rest of the outfit.
+  function sendToWash(itemId) {
+    const item = findItem(itemId);
+    if (!item || storageWriteLocked) return;
+    const outfit = currentOutfit;
+    const alternatives = outfit && resultState === "outfit" ? Stylist.alternatives(stylistRequest(outfit.occasion, outfit.buildAroundId === itemId ? "" : outfit.buildAroundId), outfit, itemId) : [];
+    const previousStatus = item.status;
+    item.status = "unavailable";
+    if (!saveState()) { item.status = previousStatus; return; }
+    if (!signals.washing.includes(itemId)) signals.washing.push(itemId);
+    todayState().touched = true;
+    Signals.record(signals, { type: "wash", out: itemId, ...(outfit && !outfit.error ? signalFor(outfit) : {}) });
+    closeSwapDialog({ restoreFocus: false });
+    washMode = false;
+    invalidateGenerationIndexes();
+    rerollSession = createRerollSession();
+    renderBuildAroundOptions();
+    if (alternatives.length) {
+      showOutfit({ ...dressUp(alternatives[0], outfit.occasion, outfit.buildAroundId === itemId ? "" : outfit.buildAroundId) }, { previous: outfit, direction: "swap" });
+    } else if (outfit && resultState === "outfit") {
+      performGenerationAndRender({ mode: "generate", keepShifts: true });
     }
-
-    return results;
-
-    function walkSlots(index, selected, usedIds, slots) {
-      if (results.length >= maxCombos) return;
-      if (index >= slots.length) {
-        const outfit = [...selected];
-        if (buildAround && !usedIds.has(buildAround.id)) {
-          outfit.push(buildAround);
-        }
-        const uniqueOutfit = uniqueItems(outfit);
-        const reconciled = reconcileBeltForOutfit(uniqueOutfit, occasion.id, buildAround?.id || "");
-        if (reconciled) results.push(reconciled);
-        return;
-      }
-
-      const slot = slots[index];
-      let pool = candidateItems(slot, occasion.id).filter((item) => !usedIds.has(item.id));
-      if (buildAround && slotAcceptsItem(slot, buildAround)) {
-        pool = [buildAround];
-      }
-
-      if (!pool.length && slot.categories.includes("belt")) {
-        walkSlots(index + 1, selected, usedIds, slots);
-        return;
-      }
-
-      for (const item of pool) {
-        usedIds.add(item.id);
-        selected.push(item);
-        walkSlots(index + 1, selected, usedIds, slots);
-        selected.pop();
-        usedIds.delete(item.id);
-      }
-    }
+    saveSignals();
+    renderCloset();
+    renderSettings();
+    showToast(`${item.name} is in the wash.`, { label: "Undo", run: () => {
+      markClean([itemId]);
+      if (outfit && !outfit.error) showOutfit(outfit, { direction: "swap" });
+    } });
   }
 
-  function slotsForAttempt(occasion, buildAround, allowOptionalChance) {
-    const slots = [...occasion.slots];
-    const optionalSlots = occasion.optionalSlots || [];
-
-    optionalSlots.forEach((slot) => {
-      const shouldForce = buildAround && slotAcceptsItem(slot, buildAround);
-      const shouldUse = shouldForce || (allowOptionalChance && Math.random() < slot.chance);
-      if (shouldUse) {
-        slots.push(slot);
-      }
-    });
-
-    return slots;
-  }
-
-  function candidateItems(slot, occasionId) {
-    const source = getGenerationIndexes().availableByOccasion.get(occasionId) || [];
-    return source.filter((item) => slotAcceptsItem(slot, item));
-  }
-
-  function footwearSockPolicy(shoes) {
-    const subtype = normalizeTag(shoes?.subtype);
-    if (subtype === "sandals") {
-      return { mode: "sockless", preferredSubtypes: [] };
-    }
-    if (subtype === "dress shoes") {
-      return { mode: "required", preferredSubtypes: ["dress socks"] };
-    }
-    if (["sneakers", "athletic/running shoes", "boots"].includes(subtype)) {
-      return {
-        mode: "required",
-        preferredSubtypes: subtype === "athletic/running shoes" ? ["athletic socks", "casual socks"] : ["casual socks", "athletic socks", "dress socks"]
-      };
-    }
-    return { mode: "required", preferredSubtypes: ["casual socks", "athletic socks", "dress socks", "no-show socks"] };
-  }
-
-  function reconcileSocksForOutfit(items, occasionId, buildAroundId = "") {
-    const unique = uniqueItems(items);
-    const shoes = unique.find((item) => item.category === "shoes");
-    if (!shoes) return { items: unique, automaticSockId: "", message: "", scorePenalty: 0 };
-    const policy = footwearSockPolicy(shoes);
-    const existingSocks = unique.filter((item) => item.category === "socks");
-    const baseItems = unique.filter((item) => item.category !== "socks");
-    const lockedSock = existingSocks.find((sock) => sock.id === buildAroundId);
-
-    if (policy.mode === "sockless") {
-      if (lockedSock) return null;
-      return { items: baseItems, automaticSockId: "", message: "", scorePenalty: 0 };
-    }
-
-    const compatibleExisting = existingSocks.find((sock) => isCompatibleOutfit([...baseItems, sock], occasionId, buildAroundId));
-    if (compatibleExisting) {
-      return { items: [...baseItems, compatibleExisting], automaticSockId: "", message: "", scorePenalty: 0 };
-    }
-    if (lockedSock) return null;
-
-    const preferredRank = new Map(policy.preferredSubtypes.map((subtype, index) => [subtype, index]));
-    const candidates = candidateItems({ categories: ["socks"] }, occasionId)
-      .filter((sock) => isCompatibleOutfit([...baseItems, sock], occasionId, buildAroundId))
-      .sort((a, b) => {
-        const rankA = preferredRank.has(a.subtype) ? preferredRank.get(a.subtype) : policy.preferredSubtypes.length + 1;
-        const rankB = preferredRank.has(b.subtype) ? preferredRank.get(b.subtype) : policy.preferredSubtypes.length + 1;
-        if (rankA !== rankB) return rankA - rankB;
-        return scoreOutfit([...baseItems, b], occasionId, { buildAroundId, randomize: false })
-          - scoreOutfit([...baseItems, a], occasionId, { buildAroundId, randomize: false });
-      });
-    const selected = candidates[0];
-    if (!selected) {
-      return {
-        items: baseItems,
-        automaticSockId: "",
-        message: "No compatible socks are available for these shoes.",
-        scorePenalty: -400
-      };
-    }
-    return { items: [...baseItems, selected], automaticSockId: selected.id, message: "", scorePenalty: 0 };
-  }
-
-  function isAutomaticLayerCandidate(item) {
-    return isAvailable(item) && hasAutomaticLayerRole(item);
-  }
-
-  function hasAutomaticLayerRole(item) {
-    return ["top", "layer"].includes(item.category)
-      && Array.isArray(item.layerRoles)
-      && item.layerRoles.some((role) => ["mid", "outer"].includes(role));
-  }
-
-  function slotAcceptsItem(slot, item) {
-    if (!slot.categories.includes(item.category)) return false;
-    if (slot.key === "top" && item.category === "top") {
-      return Array.isArray(item.layerRoles) && item.layerRoles.includes("base");
-    }
+  function markClean(itemIds) {
+    const items = itemIds.map(findItem).filter((item) => item?.status === "unavailable");
+    items.forEach((item) => { item.status = "available"; });
+    if (items.length && !saveState()) { items.forEach((item) => { item.status = "unavailable"; }); return false; }
+    signals.washing = signals.washing.filter((id) => !itemIds.includes(id));
+    itemIds.forEach((id) => Signals.record(signals, { type: "clean", in: id }));
+    saveSignals();
+    invalidateGenerationIndexes();
+    rerollSession = createRerollSession();
+    renderCloset();
+    renderSettings();
+    renderBuildAroundOptions();
     return true;
   }
 
-  function isCompatibleOutfit(items, occasionId, buildAroundId = "") {
-    if (!items.length || isComboBanned(items)) return false;
-
-    const occasion = OCCASIONS[occasionId];
-    if (!occasion) return false;
-    const bottoms = items.find((item) => item.category === "bottom");
-    const belts = items.filter((item) => item.category === "belt");
-    if (bottoms?.beltMode === "none" && belts.length) return false;
-    if (bottoms?.beltMode === "required" && !belts.length) return false;
-
-    return scoringSemanticCompatibility(items, occasionId, {
-      settings: appState.settings,
-      pairRelationships: appState.pairRelationships,
-      buildAroundId
-    }).valid;
+  function laundry() {
+    return signals.washing.map(findItem).filter((item) => item?.status === "unavailable");
   }
 
-  function scoreOutfit(items, occasionId, options = {}) {
-    if (!generationScoringCache) return calculateOutfitScore(items, occasionId, options);
-    const cache = generationScoringCache;
-    const day = dateOnly(new Date().toISOString());
-    if (cache.day !== day) {
-      cache.day = day;
-      cache.scores.clear();
-      cache.ages.clear();
-    }
-    const context = options.context || currentEffectiveContext();
-    // Preserve item order (including duplicate IDs), context freshness and the
-    // Build Around override. All other inputs are stable for this sync call.
-    const key = JSON.stringify([items.map((item) => item.id), occasionId, options.buildAroundId || "", context]);
-    if (!cache.scores.has(key)) {
-      cache.scores.set(key, calculateOutfitScore(items, occasionId, { ...options, context, randomize: false }));
-    }
-    let score = cache.scores.get(key);
-    // Invalid outfits returned before the original random draw. Every valid
-    // invocation still consumes its own jitter, including sort comparisons.
-    if (score !== -Infinity && options.randomize !== false) score += Math.random() * 16;
-    return score;
-  }
+  // -------------------------------------------------------- piece by piece ---
 
-  function scoringSemanticCompatibility(items, occasionId, options) {
-    if (!generationScoringCache) return SmartCloset.semanticCompatibility(items, occasionId, options);
-    const cache = generationScoringCache.semantic;
-    const key = JSON.stringify([items.map((item) => item.id), occasionId, options.buildAroundId || ""]);
-    if (!cache.has(key)) cache.set(key, SmartCloset.semanticCompatibility(items, occasionId, options));
-    return cache.get(key);
-  }
-
-  function scoringDaysSince(dateValue) {
-    if (!generationScoringCache) return daysSince(dateValue);
-    const ages = generationScoringCache.ages;
-    if (!ages.has(dateValue)) ages.set(dateValue, daysSince(dateValue));
-    return ages.get(dateValue);
-  }
-
-  function calculateOutfitScore(items, occasionId, options = {}) {
-    const occasion = OCCASIONS[occasionId];
-    let score = 100;
-
-    const semantic = scoringSemanticCompatibility(items, occasionId, {
-      settings: appState.settings,
-      pairRelationships: appState.pairRelationships,
-      buildAroundId: options.buildAroundId || ""
+  function removePiece(itemId) {
+    if (!currentOutfit || currentOutfit.error || resultState !== "outfit" || currentOutfit.buildAroundId === itemId) return false;
+    const item = currentOutfit.items.find((entry) => entry.id === itemId);
+    if (!item || !removablePiece(item, currentOutfit)) return false;
+    const isLayer = [currentOutfit.midId, currentOutfit.shellId].includes(itemId);
+    const previous = currentOutfit;
+    const items = previous.items.filter((entry) => entry.id !== itemId);
+    const result = Stylist.evaluate(stylistRequest(previous.occasion, previous.buildAroundId), items, "");
+    if (!result) return false;
+    const next = dressUp(result, previous.occasion, previous.buildAroundId);
+    Object.assign(next, {
+      automaticLayerSuggested: previous.automaticLayerSuggested, automaticLayerRemoved: isLayer || previous.automaticLayerRemoved,
+      optionalBeltRemoved: item.category === "belt" || previous.optionalBeltRemoved
     });
-    if (!semantic.valid) return -Infinity;
-    score += semantic.score;
-
-    const formalities = items.map((item) => item.formality);
-    const averageFormality = average(formalities);
-    const formalitySpread = Math.max(...formalities) - Math.min(...formalities);
-    score -= Math.abs(averageFormality - occasion.targetFormality) * 5;
-    score -= formalitySpread * 2.5;
-
-    const context = options.context || currentEffectiveContext();
-    score += ContextEngine.scoreOutfitContext(items, context).score;
-
-    const exactLastWorn = lastExactOutfitDate(items);
-    const exactDays = scoringDaysSince(exactLastWorn);
-    if (exactDays !== null && exactDays <= 14) {
-      score -= 220 - exactDays * 8;
-    }
-
-    const pairLastWorn = lastTopBottomPairDate(items);
-    const pairDays = scoringDaysSince(pairLastWorn);
-    if (pairDays !== null && pairDays <= 7) {
-      score -= 110 - pairDays * 10;
-    }
-
-    for (const item of items) {
-      const itemDays = scoringDaysSince(lastItemWornDate(item));
-      if (itemDays === null) continue;
-
-      if (item.category === "top" && itemDays <= 3) {
-        score -= 60 - itemDays * 12;
-      } else if (item.category === "bottom" && itemDays <= 2) {
-        score -= 36 - itemDays * 10;
-      } else if (item.category === "shoes" && itemDays <= 1) {
-        score -= 18 - itemDays * 6;
-      } else if (itemDays <= 7) {
-        score -= 10 - itemDays;
-      }
-    }
-
-    if (options.randomize !== false) {
-      score += Math.random() * 16;
-    }
-    return score;
+    todayState().touched = true;
+    Signals.record(signals, { type: "remove", out: itemId, ...signalFor(next) });
+    if (isLayer) rerollSession.maxLayers = Number(Boolean(next.midId)) + Number(Boolean(next.shellId));
+    showOutfit(next, { direction: "swap", previous, record: false });
+    todayState().items = items.map((entry) => entry.id);
+    saveSignals();
+    showToast(`${item.name} left out.`);
+    return true;
   }
 
-  function reconcileBeltForOutfit(items, occasionId, buildAroundId = "", options = {}) {
-    let reconciled = uniqueItems(items);
-    const bottoms = reconciled.find((item) => item.category === "bottom");
-    if (!bottoms) return reconciled;
-
-    const belts = reconciled.filter((item) => item.category === "belt");
-    if (bottoms.beltMode === "none") {
-      if (belts.some((belt) => belt.id === buildAroundId)) return null;
-      return reconciled.filter((item) => item.category !== "belt");
-    }
-
-    if (bottoms.beltMode === "optional" && options.dropOptionalBelt && !belts.some((belt) => belt.id === buildAroundId)) {
-      return reconciled.filter((item) => item.category !== "belt");
-    }
-
-    const baseItems = reconciled.filter((item) => item.category !== "belt");
-    const compatibleExistingBelt = belts.find((belt) => isCompatibleOutfit([...baseItems, belt], occasionId, buildAroundId));
-    if (compatibleExistingBelt) return [...baseItems, compatibleExistingBelt];
-    if (belts.some((belt) => belt.id === buildAroundId)) return null;
-
-    const validBelts = candidateItems({ categories: ["belt"] }, occasionId)
-      .filter((belt) => isCompatibleOutfit([...baseItems, belt], occasionId, buildAroundId))
-      .sort((a, b) => scoreOutfit([...baseItems, b], occasionId) - scoreOutfit([...baseItems, a], occasionId));
-
-    if (!validBelts.length) return bottoms.beltMode === "required" ? null : baseItems;
-    reconciled = [...baseItems, validBelts[0]];
-    return uniqueItems(reconciled);
+  function removablePiece(item, outfit) {
+    if (outfit.buildAroundId === item.id) return false;
+    if ([outfit.midId, outfit.shellId].includes(item.id) || item.category === "accessory") return true;
+    return item.category === "belt" && outfit.items.find((entry) => entry.category === "bottom")?.beltMode === "optional";
   }
 
   function removeOptionalBelt() {
-    if (!currentOutfit || currentOutfit.error || resultState !== "outfit") return false;
-    const bottom = currentOutfit.items.find((item) => item.category === "bottom");
-    const belt = currentOutfit.items.find((item) => item.category === "belt");
-    if (!bottom || bottom.beltMode !== "optional" || !belt || currentOutfit.buildAroundId === belt.id) return false;
-    const previousItems = currentOutfit.items;
-    const nextItems = previousItems.filter((item) => item.category !== "belt");
-    currentOutfit = {
-      ...currentOutfit,
-      items: nextItems,
-      score: scoreOutfit(nextItems, currentOutfit.occasion, { buildAroundId: currentOutfit.buildAroundId, context: currentOutfit.context }),
-      optionalBeltRemoved: true,
-      changedItemIds: [belt.id],
-      changeNote: "Optional belt removed."
-    };
-    trackCurrentOutfitInSession();
-    renderResult();
-    renderRerollSessionStatus();
-    showToast("Optional belt removed. Logging will record no belt.");
-    return true;
+    const belt = currentOutfit?.items?.find((item) => item.category === "belt");
+    return Boolean(belt && removePiece(belt.id));
   }
 
   function removeAutomaticLayer() {
-    if (!currentOutfit || currentOutfit.error || resultState !== "outfit" || !currentOutfit.automaticLayerId) return false;
-    const layer = currentOutfit.items.find((item) => item.id === currentOutfit.automaticLayerId);
-    if (!layer || currentOutfit.buildAroundId === layer.id) return false;
-    const nextItems = currentOutfit.items.filter((item) => item.id !== layer.id);
-    currentOutfit = {
-      ...currentOutfit,
-      items: nextItems,
-      score: scoreOutfit(nextItems, currentOutfit.occasion, { buildAroundId: currentOutfit.buildAroundId, context: currentOutfit.context }),
-      automaticLayerId: "",
-      automaticLayerSuggested: true,
-      automaticLayerRemoved: true,
-      contextAssessment: ContextEngine.scoreOutfitContext(nextItems, currentOutfit.context),
-      changedItemIds: [layer.id],
-      changeNote: "Optional layer removed."
-    };
-    rerollSession.automaticLayerSuppressed = true;
-    rerollSession.candidates = rerollSession.candidates.filter((candidate) => !candidate.automaticLayerId);
-    const retainedSignatures = new Set(rerollSession.candidates.map((candidate) => candidate.signature));
-    rerollSession.seen = new Set([...rerollSession.seen].filter((signature) => retainedSignatures.has(signature)));
-    rerollSession.poolSize = rerollSession.candidates.length;
-    trackCurrentOutfitInSession();
-    renderResult();
-    renderRerollSessionStatus();
-    showToast("Optional layer removed. Logging will record only what remains.");
-    return true;
+    return Boolean(currentOutfit?.automaticLayerId && removePiece(currentOutfit.automaticLayerId));
+  }
+
+  // Keep one piece and let the rest change around it.
+  function toggleLock(itemId) {
+    const locked = currentOutfit?.buildAroundId === itemId;
+    renderBuildAroundOptions({ selectedItemId: locked ? "" : itemId, categoryId: locked ? "" : undefined });
+    closeSwapDialog({ restoreFocus: false });
+    todayState().touched = true;
+    if (locked) {
+      $("#buildAroundCategorySelect").value = "";
+      renderBuildAroundOptions({ selectedItemId: "", categoryId: "" });
+      currentOutfit.buildAroundId = "";
+      todayState().lockedId = "";
+      rerollSession = createRerollSession();
+      saveSignals();
+      renderResult();
+      return;
+    }
+    performGenerationAndRender({ mode: "generate", keepShifts: true });
+    showToast(`Built around ${findItem(itemId)?.name || "that piece"}.`);
   }
 
   function logCurrentOutfit() {
-    if (!currentOutfit || currentOutfit.error || logInProgress) return;
+    if (!currentOutfit || currentOutfit.error || logInProgress || resultState === "logged") return;
     logInProgress = true;
-    const date = new Date().toISOString();
+    const outfit = currentOutfit;
+    const today = todayState();
     addHistoryRecord({
-      date,
-      occasion: currentOutfit.occasion,
-      items: currentOutfit.items,
+      date: new Date().toISOString(),
+      occasion: outfit.occasion,
+      items: outfit.items,
       source: "generated",
       note: "",
-      context: ContextEngine.historyContextSnapshot(currentOutfit.context, {
-        suggested: currentOutfit.automaticLayerSuggested,
-        removed: currentOutfit.automaticLayerRemoved
-      })
+      context: ContextEngine.historyContextSnapshot(outfit.context, { suggested: outfit.automaticLayerSuggested, removed: outfit.automaticLayerRemoved })
     });
-    if (appState.settings.afterLogging === "clear") {
-      currentOutfit = null;
+    const record = appState.history[0];
+    if (!saveState()) {
+      appState.history = appState.history.filter((entry) => entry !== record);
+      invalidateGenerationIndexes();
+      logInProgress = false;
+      return;
     }
-    rerollSession.candidates = [];
-    rerollSession.poolSize = 0;
+    Object.assign(today, { status: "worn", logId: record.id, items: outfit.items.map((item) => item.id), occasion: outfit.occasion });
+    Signals.record(signals, { type: "wear", place: Math.max(1, today.seen.length), ref: record.id, ...signalFor(outfit) });
+    saveSignals();
+    if (appState.settings.afterLogging === "clear") currentOutfit = null;
+    rerollSession = createRerollSession();
+    trail = [];
+    trailAt = -1;
     resultState = "logged";
-    saveState();
+    justLogged = true;
     renderAll();
+    justLogged = false;
+    askToKeepStorage();
+    scheduleLearning();
   }
 
-  function banCurrentCombo() {
-    if (!currentOutfit || currentOutfit.error) return;
-    const itemIds = currentOutfit.items.map((item) => item.id).sort();
+  function undoLog() {
+    const today = todayState();
+    const record = appState.history.find((entry) => entry.id === today.logId);
+    if (!record) return;
+    const at = appState.history.indexOf(record);
+    appState.history.splice(at, 1);
+    if (!saveState()) { appState.history.splice(at, 0, record); return; }
+    invalidateGenerationIndexes();
+    Signals.record(signals, { type: "undo", ref: record.id });
+    Object.assign(today, { status: "ready", logId: "" });
+    saveSignals();
+    logInProgress = false;
+    resultState = currentOutfit ? "outfit" : "empty";
+    if (currentOutfit) currentOutfit.changedItemIds = [];
+    renderAll();
+    showToast("Taken out of your history.");
+  }
+
+  // Ask the browser not to clear this site's data when space runs low. Safari
+  // grants this quietly to installed apps.
+  function askToKeepStorage() {
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  }
+
+  function banOutfit(outfit) {
+    const itemIds = outfit.items.map((item) => item.id).sort();
     const key = comboKey(itemIds);
     let bannedCombo = appState.bannedCombos.find((combo) => comboKey(combo.itemIds) === key);
-
     if (!bannedCombo) {
-      bannedCombo = {
-        id: uid("ban"),
-        itemIds,
-        createdAt: new Date().toISOString()
-      };
+      bannedCombo = { id: uid("ban"), itemIds, createdAt: new Date().toISOString() };
       appState.bannedCombos.push(bannedCombo);
       invalidateGenerationIndexes();
     }
-
-    pendingBanFeedback = {
-      bannedComboId: bannedCombo.id,
-      itemIds,
-      occasion: currentOutfit.occasion
-    };
+    pendingBanFeedback = { bannedComboId: bannedCombo.id, itemIds, occasion: outfit.occasion };
     saveState();
     renderSettings();
     openFeedbackDialog();
-    showToast("Combo banned.");
+  }
+
+  // ---------------------------------------------------------- learned taste ---
+
+  let learningTimer = 0;
+  function scheduleLearning() {
+    clearTimeout(learningTimer);
+    learningTimer = setTimeout(relearn, 1200);
+  }
+
+  function relearn() {
+    const bare = { ...stylistRequest("casual"), history: [], day: null, taste: null, warmthShift: 0, formalityShift: 0, quiet: new Set(), lockedId: "", bannedCombos: [] };
+    const choices = Signals.choices(signals, appState, { alternatives: otherOutfits });
+    signals.taste = Signals.learn(choices, (items, choice) => Stylist.evaluate({ ...bare, occasion: choice.occasion }, items)?.score ?? -60);
+    signals.warmth = Signals.learnWarmth(signals);
+    saveSignals();
+    renderPickerPanel();
+  }
+
+  // Five other outfits your closet allowed on the day of a manual log. The log
+  // id picks them, so the same log always compares with the same five.
+  function otherOutfits(entry, worn) {
+    const fits = (category) => appState.wardrobe.filter((item) => item.category === category && item.status !== "archived" && item.occasions.includes(entry.occasion)
+      && (category !== "top" || Garments.roles(item).base));
+    const pools = ["top", "bottom", "shoes"].map(fits);
+    if (pools.some((pool) => !pool.length)) return [];
+    const layersWorn = worn.filter((item) => item.category === "layer");
+    const result = [];
+    for (let at = 0; at < 12 && result.length < 5; at += 1) {
+      const items = pools.map((pool, slot) => pool[Math.floor(Stylist.hash(`${entry.id}:${at}:${slot}`) * pool.length)]);
+      if (items.some((item) => !worn.includes(item))) result.push([...items, ...layersWorn]);
+    }
+    return result;
   }
 
   function addHistoryRecord({ date, occasion, items, source, note, context = null }) {
@@ -4308,9 +4282,11 @@
   }
 
   function finishBanFeedback() {
+    const banned = pendingBanFeedback;
     closeDialog($("#feedbackDialog"));
     pendingBanFeedback = null;
-    generateAndRender({ mode: "reroll" });
+    // The outfit on screen already moved on, unless it is the banned one.
+    if (banned && currentOutfit?.items && comboKey(currentOutfit.items.map((item) => item.id)) === comboKey(banned.itemIds)) performGenerationAndRender({ mode: "reroll", reason: "dislike" });
   }
 
   function deleteHistoryRecord(logId) {
@@ -4327,17 +4303,38 @@
   }
 
   function exportBackup() {
-    const data = JSON.stringify(appState, null, 2);
+    // The picker's record travels with the closet, so a new phone starts where
+    // this one left off. Older versions ignore it.
+    const { today, ...pickerRecord } = signals;
+    const data = JSON.stringify({ ...appState, pickerRecord }, null, 2);
+    const name = `fit-roulette-backup-${dateOnly(new Date().toISOString())}.json`;
+    // An installed iPhone app has no downloads bar, so offer the share sheet.
+    if (navigator.standalone === true && typeof File === "function") {
+      const file = new File([data], name, { type: "application/json" });
+      if (navigator.canShare?.({ files: [file] })) {
+        navigator.share({ files: [file] }).then(() => backupDone("Backup saved.")).catch(() => {});
+        return;
+      }
+    }
     const blob = new Blob([data], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `fit-roulette-backup-${dateOnly(new Date().toISOString())}.json`;
+    anchor.download = name;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    showToast("Backup exported.");
+    backupDone("Backup exported.");
+  }
+
+  function backupDone(message) {
+    signals.lastBackupAt = new Date().toISOString();
+    Signals.record(signals, { type: "backup" });
+    saveSignals();
+    renderPickerPanel();
+    renderBackupReminder();
+    showToast(message);
   }
 
   function renderRecoveryDownloads() {
@@ -4441,6 +4438,7 @@
     let incoming;
     try {
       incoming = SmartCloset.migrateAndValidate(raw).state;
+      delete incoming.pickerRecord;
       SmartCloset.validateState(incoming);
     } catch (error) {
       console.error(error);
@@ -4457,6 +4455,10 @@
     }
 
     appState = incoming;
+    signals = raw.pickerRecord ? Signals.normalize(raw.pickerRecord) : { ...Signals.fresh(), lastBackupAt: signals.lastBackupAt };
+    saveSignals();
+    trail = [];
+    trailAt = -1;
     invalidateGenerationIndexes();
     storageWriteLocked = false;
     loadIssue = null;
@@ -4498,6 +4500,10 @@
     invalidateGenerationIndexes();
     appState.wardrobe = sampleWardrobe();
     appState.setup = { completed: true, choice: "sample" };
+    signals = Signals.fresh();
+    saveSignals();
+    trail = [];
+    trailAt = -1;
     currentOutfit = null;
     resultState = "empty";
     logInProgress = false;
@@ -4528,25 +4534,8 @@
     return item.occasions.includes(occasionId);
   }
 
-  function isComboBanned(items) {
-    const key = comboKey(items.map((item) => item.id));
-    return getGenerationIndexes().bannedSignatures.has(key);
-  }
-
   function comboKey(ids) {
     return unique(ids.map(String)).sort().join("|");
-  }
-
-  function lastExactOutfitDate(items) {
-    const key = comboKey(items.map((item) => item.id));
-    return getGenerationIndexes().latestExactDate.get(key) || null;
-  }
-
-  function lastTopBottomPairDate(items) {
-    const top = items.find((item) => item.category === "top");
-    const bottom = items.find((item) => item.category === "bottom");
-    if (!top || !bottom) return null;
-    return getGenerationIndexes().latestPairDate.get(comboKey([top.id, bottom.id])) || null;
   }
 
   function lastItemWornDate(item) {
@@ -4560,36 +4549,11 @@
 
   function getGenerationIndexes() {
     if (generationIndexes) return generationIndexes;
-    const exactGroups = new Map();
-    const pairGroups = new Map();
     const itemGroups = new Map();
-    const topIds = new Set(appState.wardrobe.filter((item) => item.category === "top").map((item) => item.id));
-    const bottomIds = new Set(appState.wardrobe.filter((item) => item.category === "bottom").map((item) => item.id));
     appState.history.forEach((record) => {
-      const ids = unique((record.itemIds || []).map(String));
-      pushGenerationIndex(exactGroups, comboKey(ids), record);
-      ids.forEach((id) => pushGenerationIndex(itemGroups, id, record));
-      const tops = ids.filter((id) => topIds.has(id));
-      const bottoms = ids.filter((id) => bottomIds.has(id));
-      tops.forEach((topId) => bottoms.forEach((bottomId) => pushGenerationIndex(pairGroups, comboKey([topId, bottomId]), record)));
+      unique((record.itemIds || []).map(String)).forEach((id) => pushGenerationIndex(itemGroups, id, record));
     });
-    const available = appState.wardrobe.filter(isAvailable);
-    const availableByOccasion = new Map(Object.keys(OCCASIONS).map((occasionId) => [
-      occasionId,
-      available.filter((item) => matchesOccasion(item, occasionId))
-    ]));
-    const automaticLayersByOccasion = new Map(Object.keys(OCCASIONS).map((occasionId) => [
-      occasionId,
-      available.filter((item) => hasAutomaticLayerRole(item) && matchesOccasion(item, occasionId))
-    ]));
-    generationIndexes = {
-      availableByOccasion,
-      automaticLayersByOccasion,
-      bannedSignatures: new Set(appState.bannedCombos.map((combo) => comboKey(combo.itemIds))),
-      latestExactDate: finishGenerationDateIndex(exactGroups),
-      latestPairDate: finishGenerationDateIndex(pairGroups),
-      latestItemDate: finishGenerationDateIndex(itemGroups)
-    };
+    generationIndexes = { latestItemDate: finishGenerationDateIndex(itemGroups) };
     return generationIndexes;
   }
 
@@ -4674,12 +4638,15 @@
   function displayOutfitItems(outfitOrItems) {
     const outfit = Array.isArray(outfitOrItems) ? { items: outfitOrItems, automaticLayerId: "" } : (outfitOrItems || { items: [] });
     const ranks = { top: 0, layer: 2, bottom: 3, belt: 4, socks: 5, shoes: 6, accessory: 7 };
+    const rankOf = (item) => {
+      if (item.id && item.id === outfit.shellId) return 2.5;
+      if (item.id && (item.id === outfit.midId || item.id === outfit.automaticLayerId)) return 1;
+      return ranks[item.category] ?? 8;
+    };
     return (outfit.items || [])
       .map((item, index) => ({ item, index }))
       .sort((a, b) => {
-        const rankA = a.item.id === outfit.automaticLayerId ? 1 : (ranks[a.item.category] ?? 8);
-        const rankB = b.item.id === outfit.automaticLayerId ? 1 : (ranks[b.item.category] ?? 8);
-        return rankA - rankB || a.index - b.index || String(a.item.id || "").localeCompare(String(b.item.id || ""));
+        return rankOf(a.item) - rankOf(b.item) || a.index - b.index || String(a.item.id || "").localeCompare(String(b.item.id || ""));
       })
       .map((entry) => entry.item);
   }
@@ -4732,23 +4699,6 @@
     return item;
   }
 
-  function resolveAvoidItemTokens(tokens, currentId) {
-    return tokens.map((token) => {
-      const normalized = normalizeTag(token);
-      const match = appState.wardrobe.find((item) => {
-        return item.id !== currentId && (normalizeTag(item.id) === normalized || normalizeTag(item.name) === normalized);
-      });
-      return match ? match.id : token;
-    });
-  }
-
-  function formatAvoidItems(values) {
-    return values.map((value) => {
-      const item = appState.wardrobe.find((candidate) => candidate.id === value || normalizeTag(candidate.name) === normalizeTag(value));
-      return item ? item.name : value;
-    });
-  }
-
   function findItem(itemId) {
     return appState.wardrobe.find((item) => item.id === itemId) || null;
   }
@@ -4766,6 +4716,8 @@
     currentOutfit = null;
     resultState = "empty";
     logInProgress = false;
+    trail = [];
+    trailAt = -1;
   }
 
   function invalidateGenerationIndexes() {
@@ -4822,29 +4774,6 @@
     return "";
   }
 
-  function scrollResultIntoView() {
-    const card = $("#outfitResult");
-    if (!card || typeof card.scrollIntoView !== "function") return;
-    const run = () => {
-      const header = $(".app-header");
-      if (header) card.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 12}px`;
-      card.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-    if (typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(run);
-    } else {
-      run();
-    }
-  }
-
-  function flashChangedRows() {
-    setTimeout(clearChangedHighlights, 1250);
-  }
-
-  function clearChangedHighlights() {
-    $$(".result-item.is-changed").forEach((row) => row.classList.remove("is-changed"));
-  }
-
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", () => {
@@ -4860,14 +4789,16 @@
     return `<span class="${className}">${escapeHtml(label)}</span>`;
   }
 
-  function showToast(message) {
+  function showToast(message, action = null) {
     const toast = $("#toast");
-    toast.textContent = message;
+    $("#toastText").textContent = message;
+    const button = $("#toastAction");
+    button.hidden = !action;
+    button.textContent = action?.label || "";
+    button.onclick = action ? () => { toast.hidden = true; action.run(); } : null;
     toast.hidden = false;
     clearTimeout(showToast.timeoutId);
-    showToast.timeoutId = setTimeout(() => {
-      toast.hidden = true;
-    }, 2200);
+    showToast.timeoutId = setTimeout(() => { toast.hidden = true; }, action ? 6000 : 2400);
   }
 
   function parseCsv(value) {
@@ -4949,10 +4880,6 @@
     return Math.max(min, Math.min(max, Math.round(number)));
   }
 
-  function average(values) {
-    return values.reduce((sum, value) => sum + value, 0) / values.length;
-  }
-
   function dateOnly(value) {
     if (!value) return "";
     if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -4991,15 +4918,6 @@
     return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(date);
   }
 
-  function itemInitials(item) {
-    return item.name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => word[0]?.toUpperCase())
-      .join("") || "?";
-  }
-
   function capitalize(value) {
     const text = String(value || "");
     return text ? text[0].toUpperCase() + text.slice(1) : "";
@@ -5021,10 +4939,6 @@
   function uid(prefix) {
     const random = Math.random().toString(36).slice(2, 9);
     return `${prefix}_${Date.now().toString(36)}_${random}`;
-  }
-
-  function slug(value) {
-    return normalizeTag(value).replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   }
 
   function sampleWardrobe() {
@@ -5064,232 +4978,6 @@
     ];
   }
 
-  function demoWardrobe() {
-    const item = (name, category, options) => normalizeItem({
-      id: `item_${slug(name)}`,
-      name,
-      category,
-      active: true,
-      lastWorn: null,
-      imageUrl: "",
-      notes: "",
-      createdAt: "2026-06-24T00:00:00.000Z",
-      updatedAt: "2026-06-24T00:00:00.000Z",
-      ...options
-    });
-
-    return [
-      item("Light Blue Polo", "top", {
-        colors: ["light blue"],
-        tags: ["polo", "smart casual", "summer"],
-        occasions: ["work", "friday", "casual", "date"],
-        season: ["spring", "summer"],
-        formality: 6,
-        worksWithTags: ["navy", "gray", "khaki", "tan", "dark jeans"]
-      }),
-      item("Black Polo", "top", {
-        colors: ["black"],
-        tags: ["polo", "smart casual"],
-        occasions: ["work", "friday", "casual", "date", "gym"],
-        season: ["all season"],
-        formality: 6,
-        worksWithTags: ["gray", "khaki", "black", "jeans", "olive"]
-      }),
-      item("Navy Polo", "top", {
-        colors: ["navy"],
-        tags: ["polo", "smart casual"],
-        occasions: ["work", "friday", "casual", "date"],
-        season: ["all season"],
-        formality: 6,
-        worksWithTags: ["gray", "khaki", "brown", "tan", "dark jeans"]
-      }),
-      item("Gray Polo", "top", {
-        colors: ["gray"],
-        tags: ["polo", "casual", "office", "errands"],
-        occasions: ["work", "friday", "casual", "date", "gym"],
-        season: ["all season"],
-        formality: 5,
-        worksWithTags: ["black", "navy", "olive", "jeans"]
-      }),
-      item("Navy Dress Pants", "pants", {
-        colors: ["navy"],
-        tags: ["dress pants", "office", "pressed"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 7,
-        avoidWithTags: ["athletic", "running"]
-      }),
-      item("Black Dress Pants", "pants", {
-        colors: ["black"],
-        tags: ["dress pants", "black pants", "office", "pressed"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 7,
-        avoidWithTags: ["athletic", "running"]
-      }),
-      item("Gray Dress Pants", "pants", {
-        colors: ["gray"],
-        tags: ["dress pants", "office", "pressed"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 7,
-        avoidWithTags: ["athletic", "running"]
-      }),
-      item("Khaki Dress Pants", "pants", {
-        colors: ["khaki"],
-        tags: ["dress pants", "office", "summer"],
-        occasions: ["work", "friday", "date"],
-        season: ["spring", "summer", "fall"],
-        formality: 6,
-        avoidWithTags: ["athletic", "running"]
-      }),
-      item("Light Jeans", "pants", {
-        colors: ["light blue"],
-        tags: ["jeans", "light jeans", "denim", "casual"],
-        occasions: ["friday", "casual", "gym"],
-        season: ["spring", "summer"],
-        formality: 4,
-        avoidWithTags: ["dress shoes"]
-      }),
-      item("Dark Jeans", "pants", {
-        colors: ["dark blue"],
-        tags: ["jeans", "dark jeans", "denim", "casual", "date"],
-        occasions: ["friday", "casual", "date", "gym"],
-        season: ["all season"],
-        formality: 5
-      }),
-      item("Dark Gray Jeans", "pants", {
-        colors: ["dark gray"],
-        tags: ["jeans", "dark jeans", "denim", "casual"],
-        occasions: ["friday", "casual", "date", "gym"],
-        season: ["all season"],
-        formality: 5
-      }),
-      item("Olive Cargos", "pants", {
-        colors: ["olive"],
-        tags: ["cargo", "cargos", "casual", "errands"],
-        occasions: ["casual", "gym"],
-        season: ["spring", "fall"],
-        formality: 3,
-        avoidWithTags: ["dress shoes", "pressed"]
-      }),
-      item("Black Cargos", "pants", {
-        colors: ["black"],
-        tags: ["cargo", "cargos", "casual", "errands"],
-        occasions: ["casual", "gym"],
-        season: ["all season"],
-        formality: 3,
-        avoidWithTags: ["dress shoes", "pressed"]
-      }),
-      item("Brown Jeans", "pants", {
-        colors: ["brown"],
-        tags: ["jeans", "brown jeans", "casual"],
-        occasions: ["friday", "casual", "date"],
-        season: ["fall", "winter"],
-        formality: 4
-      }),
-      item("Black Dress Shoes", "shoes", {
-        colors: ["black"],
-        tags: ["dress shoes", "leather", "office", "date"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 8,
-        worksWithTags: ["black", "gray", "navy", "dress pants", "belt"],
-        avoidWithTags: ["cargo", "athletic", "running"]
-      }),
-      item("Dark Gray Dress Shoes", "shoes", {
-        colors: ["dark gray"],
-        tags: ["dress shoes", "office", "date"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 7,
-        worksWithTags: ["black", "gray", "navy", "dress pants", "belt"],
-        avoidWithTags: ["cargo", "athletic", "running"]
-      }),
-      item("Brown/Tan Dress Shoes", "shoes", {
-        colors: ["brown", "tan"],
-        tags: ["dress shoes", "leather", "office", "date"],
-        occasions: ["work", "friday", "date"],
-        season: ["spring", "summer", "fall"],
-        formality: 7,
-        worksWithTags: ["khaki", "navy", "brown", "tan", "dress pants", "belt"],
-        avoidWithTags: ["black pants", "cargo", "athletic", "running"]
-      }),
-      item("Black Belt", "belt", {
-        colors: ["black"],
-        tags: ["belt", "leather", "office", "date"],
-        occasions: ["work", "friday", "casual", "date"],
-        season: ["all season"],
-        formality: 6,
-        worksWithTags: ["black", "gray", "navy", "dress shoes", "jeans"]
-      }),
-      item("Black/White High-Top Sneakers", "shoes", {
-        colors: ["black", "white"],
-        tags: ["sneakers", "high-top", "casual", "canvas"],
-        occasions: ["friday", "casual", "gym"],
-        season: ["spring", "summer", "fall"],
-        formality: 3,
-        worksWithTags: ["jeans", "cargo", "black", "gray"]
-      }),
-      item("Off-White Casual Sneakers", "shoes", {
-        colors: ["off-white", "cream"],
-        tags: ["sneakers", "casual", "errands"],
-        occasions: ["friday", "casual", "gym"],
-        season: ["spring", "summer"],
-        formality: 4,
-        worksWithTags: ["jeans", "cargo", "khaki", "olive", "light blue"]
-      }),
-      item("Black Running Sneakers", "shoes", {
-        colors: ["black"],
-        tags: ["sneakers", "running", "athletic", "errands"],
-        occasions: ["casual", "gym"],
-        season: ["all season"],
-        formality: 2,
-        worksWithTags: ["cargo", "jeans", "black", "gray"]
-      }),
-      item("White/Blue High-Top Sneakers", "shoes", {
-        colors: ["white", "blue"],
-        tags: ["sneakers", "high-top", "casual"],
-        occasions: ["friday", "casual", "gym"],
-        season: ["spring", "summer"],
-        formality: 4,
-        worksWithTags: ["jeans", "navy", "gray", "light blue"]
-      }),
-      item("Tan Suede Boots", "shoes", {
-        colors: ["tan"],
-        tags: ["boots", "suede", "casual", "date"],
-        occasions: ["friday", "casual", "date"],
-        season: ["fall", "winter", "spring"],
-        formality: 5,
-        worksWithTags: ["jeans", "khaki", "brown", "olive", "navy"]
-      }),
-      item("Black Socks", "socks", {
-        colors: ["black"],
-        tags: ["socks", "office"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 5,
-        worksWithTags: ["black", "gray", "navy", "dress shoes"]
-      }),
-      item("Gray Socks", "socks", {
-        colors: ["gray"],
-        tags: ["socks", "office"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 5,
-        worksWithTags: ["gray", "navy", "black", "dress shoes"]
-      }),
-      item("Navy Socks", "socks", {
-        colors: ["navy"],
-        tags: ["socks", "office"],
-        occasions: ["work", "friday", "date"],
-        season: ["all season"],
-        formality: 5,
-        worksWithTags: ["navy", "brown", "tan", "dress shoes"]
-      })
-    ];
-  }
-
   if (window.__FIT_ROULETTE_TESTING__ === true) {
     window.__fitRouletteTest = {
       getState: () => {
@@ -5310,8 +4998,22 @@
         seen: [...rerollSession.seen],
         repeatsEnabled: rerollSession.repeatsEnabled,
         message: rerollSession.message,
-        automaticLayerSuppressed: rerollSession.automaticLayerSuppressed
+        maxLayers: rerollSession.maxLayers
       }),
+      getSignals: () => signals,
+      getOutfits: (occasionId, buildAroundId = "") => Stylist.pick(stylistRequest(occasionId, buildAroundId)).outfits.map((outfit) => dressUp(outfit, occasionId, buildAroundId)),
+      getDay: currentDay,
+      whyLines,
+      rejectOutfit,
+      sendToWash,
+      markClean,
+      removePiece,
+      undoLog,
+      relearn,
+      refreshReadyOutfit,
+      usualOccasion,
+      exportBackup,
+      setActiveScreen,
       normalizeState,
       openItemDialog,
       closeItemDialog,
@@ -5331,29 +5033,20 @@
       matchesClosetSearch,
       suggestFromItemName,
       pickOutfit,
-      isCompatibleOutfit,
       validSwapChoices,
       swapChoiceReport,
       applySwapChoice,
       generationContextKey,
-      candidateItems,
-      scoreOutfit,
-      reconcileSocksForOutfit,
-      footwearSockPolicy,
       displayOutfitItems,
       renderResult,
-      lastExactOutfitDate,
-      lastTopBottomPairDate,
       lastItemWornDate,
       addHistoryRecord,
       similarItem,
       sampleWardrobe,
       changedItemIds,
       describeDependentChanges,
-      reconcileBeltForOutfit,
       removeOptionalBelt,
       removeAutomaticLayer,
-      isAutomaticLayerCandidate,
       currentEffectiveContext,
       effectiveContextCommunication,
       refreshWeather,
@@ -5374,7 +5067,6 @@
       protectedOriginals,
       preserveRecoveryPayload,
       logCurrentOutfit,
-      clearChangedHighlights,
       getLoadIssue: () => loadIssue,
       isStorageWriteLocked: () => storageWriteLocked,
       importBackupText,
@@ -5392,6 +5084,9 @@
       },
       replaceState(raw) {
         appState = normalizeState(raw);
+        signals = Signals.fresh();
+        trail = [];
+        trailAt = -1;
         invalidateGenerationIndexes();
         currentOutfit = null;
         resultState = "empty";

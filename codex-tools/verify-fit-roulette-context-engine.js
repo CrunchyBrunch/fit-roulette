@@ -145,7 +145,7 @@ async function verifyClient() {
   assert.equal(url.searchParams.get("latitude"), "12.35");
   assert.equal(url.searchParams.get("longitude"), "45.68");
   assert.deepEqual(url.searchParams.get("current").split(","), Context.CURRENT_FIELDS);
-  assert.equal(url.searchParams.has("hourly"), false);
+  assert.deepEqual(url.searchParams.get("hourly").split(","), Context.HOURLY_FIELDS, "v2.0 asks for the rest of the day, not only current conditions.");
   assert.equal(url.searchParams.has("daily"), false);
   assert.equal(requestedOptions.cache, "no-store");
   assert.equal(requestedOptions.credentials, "omit");
