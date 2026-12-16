@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#18786f">
+    <meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Fit Roulette">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -11,151 +12,79 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-    <link rel="stylesheet" href="./styles.css?v=1.6.5">
+    <link rel="stylesheet" href="./styles.css?v=2.0.0">
   </head>
   <body>
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAction" type="button" hidden></button></div>
 
     <div class="app-shell">
       <header class="app-header">
-        <div>
-          <p class="eyebrow">Local closet</p>
-          <h1>Fit Roulette</h1>
+        <div class="app-heading">
+          <p id="screenEyebrow" class="eyebrow"></p>
+          <h1 id="screenTitle">Today</h1>
+          <label class="title-menu">
+            <span class="visually-hidden">Occasion</span>
+            <span id="occasionTitle" aria-hidden="true"></span>
+            <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="m3 4.500 3 3 3-3"/></svg>
+            <select id="occasionSelect"></select>
+          </label>
         </div>
-        <button id="quickAddBtn" class="secondary-button compact" type="button" aria-label="Add item"><span aria-hidden="true">+</span> Add Item</button>
+        <div class="header-actions">
+          <button id="quickAddBtn" class="round-button" type="button" aria-label="Add item"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="tab-button round-button" type="button" data-screen="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></svg></button>
+        </div>
       </header>
 
       <div id="dataSafetyNotice" class="safety-notice" role="alert" hidden></div>
 
       <main class="app-main">
         <section id="screen-generate" class="screen is-active" aria-labelledby="generateTitle">
-          <div class="screen-title-row">
-            <h2 id="generateTitle">Generate</h2>
-          </div>
-
-          <div class="control-panel">
-            <label class="field">
-              <span>Occasion</span>
-              <select id="occasionSelect"></select>
-            </label>
-
-            <div class="build-around-controls">
-              <label class="field">
-                <span>Build around</span>
-                <select id="buildAroundCategorySelect"></select>
-              </label>
-              <label id="buildAroundItemField" class="field" hidden>
-                <span>Item</span>
-                <select id="buildAroundSelect"></select>
-              </label>
-            </div>
-
-            <div class="context-state-overview" aria-live="polite">
-              <p id="weatherEffectiveStatus"><strong>Next roll will use:</strong> Neutral context</p>
-              <p id="weatherGenerateStatus" class="small-meta"></p>
-              <button id="manageWeatherBtn" class="text-button compact weather-settings-link" type="button">Weather settings</button>
-            </div>
-
-            <details id="weatherDetails" class="inline-details">
-              <summary>
-                <span>Outfit context</span>
-                <span id="weatherSummary" class="small-meta">Off</span>
-              </summary>
-              <div class="inline-details-content context-controls">
-                <label class="field">
-                  <span>Context for the next fit</span>
-                  <select id="contextMode">
-                    <option value="automatic">Automatic Weather</option>
-                    <option value="manual">Manual Context</option>
-                  </select>
-                </label>
-
-                <label id="staleWeatherControl" class="toggle-row" hidden>
-                  <input id="acceptStaleWeather" type="checkbox">
-                  <span>Use this stale cached reading for this roll</span>
-                </label>
-
-                <div id="manualContextInputs" class="weather-inputs">
-                  <label class="field">
-                    <span>Manual temperature <span class="optional-label">Session only</span></span>
-                    <div class="input-with-suffix">
-                      <input id="manualTemperature" type="number" inputmode="decimal" min="-100" max="160" placeholder="72">
-                      <span id="temperatureUnitSuffix">&deg;F</span>
-                    </div>
-                  </label>
-                  <label class="field">
-                    <span>Conditions</span>
-                    <select id="manualCondition">
-                      <option value="unknown">Not specified</option>
-                      <option value="clear">Clear</option>
-                      <option value="cloudy">Cloudy</option>
-                      <option value="rain">Rain</option>
-                      <option value="snow">Snow</option>
-                      <option value="wind">Windy</option>
-                    </select>
-                  </label>
-                </div>
-
-                <label class="field">
-                  <span>Feels to you</span>
-                  <select id="feelsAdjustment">
-                    <option value="same">As reported</option>
-                    <option value="colder">Colder than reported</option>
-                    <option value="warmer">Warmer than reported</option>
-                  </select>
-                </label>
-
-                <label class="field">
-                  <span>Day plan</span>
-                  <select id="contextExposure">
-                    <option value="outdoors">Mostly outdoors</option>
-                    <option value="indoors">Mostly indoors</option>
-                  </select>
-                </label>
-                <label class="toggle-row">
-                  <input id="expectRain" type="checkbox">
-                  <span>Expecting rain</span>
-                </label>
-                <label class="toggle-row">
-                  <input id="ignoreWeather" type="checkbox">
-                  <span>Ignore weather for this roll</span>
-                </label>
-              </div>
-            </details>
-
-            <button id="generateBtn" class="primary-button" type="button">Generate Fit</button>
-            <button id="manualLogGenerateBtn" class="text-button" type="button">Log Outfit Manually</button>
-            <p id="generationStatus" class="generation-status" role="status" aria-live="polite"></p>
-            <p class="generator-trust-copy">Fit Roulette ranks valid outfits using occasion, compatibility, your preferences, current context, and wear history.</p>
-          </div>
-
-          <article id="outfitResult" class="result-card empty-state"></article>
+          <h2 id="generateTitle" class="visually-hidden">Today's outfit</h2>
 
           <div id="todayLoggedNotice" class="today-log-notice" hidden></div>
 
-          <div id="resultActions" class="action-grid" hidden>
-            <button id="logBtn" class="success-button" type="button">Looks Good, Log It</button>
-            <button id="rerollBtn" class="secondary-button" type="button">Reroll</button>
-            <button id="banBtn" class="danger-button" type="button">Never Suggest This Combo Again</button>
+          <div id="stage" class="stage">
+            <button id="weatherPill" class="menu-pill" type="button" aria-haspopup="dialog"></button>
+            <article id="outfitResult" class="stage-content empty-state" tabindex="-1"></article>
+            <button id="previousOutfitBtn" class="stage-button is-back" type="button" aria-label="Previous outfit" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.500 6 8.500 12l6 6"/></svg></button>
+            <button id="rerollBtn" class="stage-button is-right" type="button" aria-label="Show another outfit" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12a7 7 0 1 1-2.300-5.200L19 9"/><path d="M19 4.500V9h-4.500"/></svg></button>
           </div>
+          <p id="generationStatus" class="generation-status" role="status" aria-live="polite"></p>
+          <p id="outfitWhy" class="outfit-why" hidden></p>
 
-          <div id="rerollSessionStatus" class="session-status" hidden>
-            <span id="rerollSessionText"></span>
-            <button id="resetViewedFitsBtn" class="text-button compact" type="button">Reset viewed fits</button>
+          <div id="resultActions" class="today-actions" hidden>
+            <button id="logBtn" class="wear-button" type="button">Wear it</button>
+            <div id="reasons" class="reasons" role="group" aria-label="Not this one? Say why">
+              <button type="button" data-reason="too_warm">Too warm</button>
+              <button type="button" data-reason="too_cold">Too cold</button>
+              <button type="button" data-reason="wash">In the wash</button>
+              <button type="button" data-reason="too_dressy">Too dressy</button>
+              <button type="button" data-reason="too_casual">Too casual</button>
+              <button type="button" data-reason="dislike">Don't like it</button>
+            </div>
           </div>
+          <div id="loggedActions" class="logged-actions" hidden>
+            <button id="undoLogBtn" class="secondary-button" type="button">Undo</button>
+            <button id="anotherOutfitBtn" class="secondary-button" type="button">Pick another</button>
+          </div>
+          <div id="emptyActions" class="empty-actions" hidden>
+            <button id="generateBtn" class="primary-button" type="button">Try again</button>
+          </div>
+          <div id="backupReminder" class="backup-reminder" role="region" aria-label="Backup reminder" hidden></div>
+          <button id="manualLogGenerateBtn" class="text-button quiet-link" type="button">Log something else</button>
         </section>
 
         <section id="screen-closet" class="screen" aria-labelledby="closetTitle">
-          <div class="screen-title-row">
-            <h2 id="closetTitle">Closet</h2>
-            <button id="closetDensityBtn" class="secondary-button compact" type="button" aria-pressed="false" aria-controls="closetList">Show details</button>
-          </div>
+          <h2 id="closetTitle" class="visually-hidden">Closet</h2>
 
           <div class="filter-bar">
             <label class="field search-field">
-              <span>Search</span>
-              <input id="closetSearch" type="search" autocomplete="off" placeholder="polo, navy, shoes">
+              <span class="visually-hidden">Search</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.500" cy="10.500" r="6"/><path d="m15 15 4.500 4.500"/></svg>
+              <input id="closetSearch" type="search" autocomplete="off" placeholder="Search your closet">
             </label>
+            <div id="categoryChips" class="category-chips" role="group" aria-label="Show"></div>
+            <div class="closet-tools">
             <details id="closetFilterDetails" class="closet-filter-details">
               <summary><span>Filters</span><span id="closetFilterCount" class="summary-count">0 active</span><span class="filter-chevron" aria-hidden="true"></span></summary>
               <div class="closet-filter-grid">
@@ -169,28 +98,34 @@
                 <button id="clearClosetFiltersBtn" class="secondary-button compact" type="button">Clear filters</button>
               </div>
             </details>
+            <button id="closetDensityBtn" class="text-button" type="button" aria-pressed="false" aria-controls="closetList">Show details</button>
+            </div>
           </div>
 
+          <section id="washShelf" class="wash-shelf" aria-labelledby="washTitle" hidden></section>
           <section id="freshSetup" class="setup-card" aria-labelledby="freshSetupTitle" hidden></section>
           <section id="reviewQueue" class="review-queue" aria-labelledby="reviewQueueTitle" hidden></section>
           <div id="closetList" class="closet-list"></div>
         </section>
 
         <section id="screen-history" class="screen" aria-labelledby="historyTitle">
+          <div class="segments" role="group" aria-label="History view">
+            <button type="button" data-segment="history">Outfits</button>
+            <button type="button" data-segment="insights">Insights</button>
+          </div>
           <div class="screen-title-row">
-            <h2 id="historyTitle">History</h2>
+            <h2 id="historyTitle" class="visually-hidden">History</h2>
             <button id="manualLogHistoryBtn" class="secondary-button compact" type="button">Log Outfit</button>
           </div>
           <div id="historyList" class="history-list"></div>
         </section>
 
         <section id="screen-insights" class="screen" aria-labelledby="insightsTitle">
-          <div class="screen-title-row insights-title-row">
-            <div>
-              <p class="eyebrow">Your closet at a glance</p>
-              <h2 id="insightsTitle">Insights</h2>
-            </div>
+          <div class="segments" role="group" aria-label="History view">
+            <button type="button" data-segment="history">Outfits</button>
+            <button type="button" data-segment="insights">Insights</button>
           </div>
+          <h2 id="insightsTitle" class="visually-hidden">Insights</h2>
           <p class="insights-intro">Explore your closet and the outfits you’ve logged. Everything stays on this device; looking around here won’t change your next fit.</p>
 
           <section class="insights-overview" aria-labelledby="insightsOverviewTitle">
@@ -308,80 +243,100 @@
         </section>
 
         <section id="screen-settings" class="screen" aria-labelledby="settingsTitle">
-          <div class="screen-title-row">
-            <h2 id="settingsTitle">Data &amp; Settings</h2>
-          </div>
-
-          <div id="settingsStats" class="stats-grid"></div>
+          <h2 id="settingsTitle" class="visually-hidden">Settings</h2>
 
           <div class="settings-stack">
-            <label class="field">
-              <span>Theme</span>
-              <select id="themeSelect">
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Default Occasion</span>
-              <select id="defaultOccasionSelect"></select>
-            </label>
-            <label class="field">
-              <span>After Logging</span>
-              <select id="afterLoggingSelect">
-                <option value="confirm_keep">Show confirmation and keep outfit</option>
-                <option value="keep">Keep outfit visible</option>
-                <option value="clear">Clear outfit</option>
-              </select>
-            </label>
+            <section class="settings-section" aria-labelledby="pickerTitle">
+              <h3 id="pickerTitle">Your picker</h3>
+              <div class="settings-group">
+                <div id="pickerPanel" class="picker-panel"></div>
+                <button id="clearSignalsBtn" class="row-button" type="button">Clear the picker's record</button>
+              </div>
+              <p class="small-meta">It records what it showed and what you tapped. That record stays on this device and goes into your backups.</p>
+            </section>
+
+            <section class="settings-section" aria-labelledby="preferencesTitle">
+              <h3 id="preferencesTitle">Preferences</h3>
+              <div class="settings-group">
+                <label class="setting-row">
+                  <span>Theme</span>
+                  <select id="themeSelect">
+                    <option value="system">System</option>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                </label>
+                <label class="setting-row">
+                  <span>Default occasion</span>
+                  <select id="defaultOccasionSelect"></select>
+                </label>
+                <label class="setting-row">
+                  <span>After you wear it</span>
+                  <select id="afterLoggingSelect">
+                    <option value="confirm_keep">Keep it on screen</option>
+                    <option value="keep">Keep it, no message</option>
+                    <option value="clear">Clear the screen</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+
             <section id="weatherSettingsPanel" class="settings-section" aria-labelledby="weatherSettingsTitle">
-              <div>
-                <p class="eyebrow">Generation context</p>
-                <h3 id="weatherSettingsTitle" tabindex="-1">Automatic Weather</h3>
+              <h3 id="weatherSettingsTitle" tabindex="-1">Weather</h3>
+              <div class="settings-group">
+                <div class="setting-note context-state-overview" aria-live="polite">
+                  <p id="weatherPreferenceStatus">Automatic Weather: Off</p>
+                  <p id="weatherAvailabilityStatus">Current conditions: Not enabled</p>
+                  <p id="weatherStatus" class="context-status small-meta" role="status"></p>
+                </div>
+                <label class="setting-row">
+                  <span>Temperature unit</span>
+                  <select id="temperatureUnit">
+                    <option value="f">Fahrenheit</option>
+                    <option value="c">Celsius</option>
+                  </select>
+                </label>
+                <button id="useCurrentLocationBtn" class="row-button" type="button">Use Current Location</button>
+                <button id="refreshWeatherBtn" class="row-button" type="button" hidden>Refresh</button>
+                <button id="disableWeatherBtn" class="row-button" type="button" hidden>Turn off automatic weather</button>
               </div>
-              <div class="context-state-overview" aria-live="polite">
-                <p id="weatherPreferenceStatus"><strong>Automatic Weather:</strong> Off</p>
-                <p id="weatherAvailabilityStatus"><strong>Current conditions:</strong> Not enabled</p>
-              </div>
-              <label class="field">
-                <span>Temperature unit</span>
-                <select id="temperatureUnit">
-                  <option value="f">Fahrenheit</option>
-                  <option value="c">Celsius</option>
-                </select>
-              </label>
-              <p class="small-meta">Location is requested only after you choose <strong>Use Current Location</strong>. Coordinates go directly to Open-Meteo and are never saved by Fit Roulette.</p>
-              <div class="context-action-row">
-                <button id="useCurrentLocationBtn" class="secondary-button compact" type="button">Use Current Location</button>
-                <button id="refreshWeatherBtn" class="secondary-button compact" type="button" hidden>Refresh</button>
-                <button id="disableWeatherBtn" class="text-button compact" type="button" hidden>Disable Automatic Weather</button>
-              </div>
-              <p id="weatherStatus" class="context-status small-meta" role="status"></p>
+              <p class="small-meta">Location is requested only after you choose <strong>Use Current Location</strong>. A rounded position goes straight to Open-Meteo and is never saved.</p>
               <p class="provider-attribution"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo</a></p>
             </section>
-            <p id="appVersion" class="small-meta"></p>
-            <button id="exportBtn" class="secondary-button" type="button">Export JSON Backup</button>
-            <aside class="backup-guidance" aria-label="Backup retention guidance">
-              <strong>Keep external backups somewhere intentional.</strong>
-              <p>Downloaded JSON files are separate from protected originals kept inside this browser. Consider a dedicated backup folder and retain the newest verified export, the previous known-good release, major milestones, and any clearly labeled archives.</p>
-              <p>Fit Roulette cannot rotate, rename, or delete files already downloaded to your computer.</p>
-            </aside>
-            <div id="recoveryDownloads" class="recovery-downloads" aria-label="Protected originals"></div>
-            <button id="importBtn" class="secondary-button" type="button">Import JSON Backup</button>
-            <input id="importFile" type="file" accept="application/json" hidden>
-            <button id="clearBansBtn" class="secondary-button" type="button">Clear Banned Combos</button>
-            <button id="resetDemoBtn" class="danger-button" type="button">Reset Demo Data</button>
+
+            <section class="settings-section" aria-labelledby="backupTitle">
+              <h3 id="backupTitle">Backup</h3>
+              <div class="settings-group">
+                <p id="backupStatus" class="setting-note"></p>
+                <button id="exportBtn" class="row-button" type="button">Export JSON Backup</button>
+                <button id="importBtn" class="row-button" type="button">Import JSON Backup</button>
+                <input id="importFile" type="file" accept="application/json" hidden>
+              </div>
+              <div id="recoveryDownloads" class="recovery-downloads" aria-label="Protected originals"></div>
+              <aside class="backup-guidance" aria-label="Backup retention guidance">
+                <strong>Keep external backups somewhere intentional.</strong>
+                <p>A downloaded file is separate from the copies kept inside this browser. Keep the newest one, and one older one you trust.</p>
+                <p>Fit Roulette cannot rotate, rename, or delete files already downloaded to your computer.</p>
+              </aside>
+            </section>
+
+            <section class="settings-section" aria-labelledby="dataTitle">
+              <h3 id="dataTitle">Your data</h3>
+              <div id="settingsStats" class="stats-grid"></div>
+              <div class="settings-group">
+                <button id="clearBansBtn" class="row-button" type="button">Clear Banned Combos</button>
+                <button id="resetDemoBtn" class="row-button is-danger" type="button">Reset Demo Data</button>
+              </div>
+              <p id="appVersion" class="small-meta"></p>
+            </section>
           </div>
         </section>
       </main>
 
       <nav class="tabbar" aria-label="Main navigation">
-        <button class="tab-button is-active" type="button" data-screen="generate" aria-current="page">Generate</button>
-        <button class="tab-button" type="button" data-screen="closet">Closet</button>
-        <button class="tab-button" type="button" data-screen="history">History</button>
-        <button class="tab-button" type="button" data-screen="insights">Insights</button>
-        <button class="tab-button" type="button" data-screen="settings">Data</button>
+        <button class="tab-button is-active" type="button" data-screen="generate" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5.500a2 2 0 1 0-2-2"/><path d="M12 5.500V8l8.300 6.600c1.500 1.200.7 3.400-1.200 3.400H4.900c-1.900 0-2.700-2.200-1.200-3.400L12 8"/></svg><span>Today</span></button>
+        <button class="tab-button" type="button" data-screen="closet"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="3.500" width="16" height="15" rx="2.500"/><path d="M12 3.500v15M9.500 10.500v1.500M14.500 10.500v1.500M7 18.500V21M17 18.500V21"/></svg><span>Closet</span></button>
+        <button class="tab-button" type="button" data-screen="history"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/></svg><span>History</span></button>
       </nav>
     </div>
 
@@ -392,10 +347,11 @@
             <p class="eyebrow" id="itemDialogMode">Smart Closet</p>
             <h2 id="itemDialogTitle" tabindex="-1">Add Item</h2>
           </div>
-          <button id="closeItemDialogBtn" class="icon-button" type="button" aria-label="Close">x</button>
+          <button id="closeItemDialogBtn" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
 
         <input id="itemId" type="hidden">
+        <div id="itemPreview" class="item-preview" aria-hidden="true"></div>
         <div id="formError" class="form-error" role="alert" tabindex="-1" hidden></div>
 
         <section id="presetSection" class="editor-section preset-section">
@@ -644,7 +600,7 @@
             <p id="manualLogEyebrow" class="eyebrow">History</p>
             <h2 id="manualLogDialogTitle" tabindex="-1">Log Outfit Manually</h2>
           </div>
-          <button id="closeManualLogBtn" class="icon-button" type="button" aria-label="Close">x</button>
+          <button id="closeManualLogBtn" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
 
         <div class="two-column manual-date-grid">
@@ -704,30 +660,117 @@
       </div>
     </dialog>
 
-    <dialog id="swapDialog" class="item-dialog compact-dialog">
+    <dialog id="swapDialog" class="item-dialog sheet" aria-labelledby="swapDialogTitle">
       <div id="swapDialogScroll" class="item-form">
-        <div class="dialog-header">
+        <div class="dialog-header piece-header">
+          <span id="swapArt" class="piece-art" aria-hidden="true"></span>
           <div>
-            <p class="eyebrow">Keep the rest</p>
-            <h2 id="swapDialogTitle" tabindex="-1">Swap Item</h2>
+            <h2 id="swapDialogTitle" tabindex="-1">Piece</h2>
+            <p id="swapSummary" class="small-meta"></p>
           </div>
-          <button id="closeSwapDialogBtn" class="icon-button" type="button" aria-label="Close">x</button>
+          <button id="closeSwapDialogBtn" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
-        <p id="swapSummary" class="small-meta"></p>
+        <div id="pieceActions" class="piece-actions"></div>
+        <h3 id="swapHeading">Wear instead</h3>
         <div id="swapChoices" class="swap-choices"></div>
       </div>
     </dialog>
 
-    <dialog id="feedbackDialog" class="item-dialog compact-dialog">
+    <dialog id="adjustDialog" class="item-dialog sheet" aria-labelledby="adjustTitle">
+      <div class="item-form">
+        <div class="dialog-header">
+          <div>
+            <h2 id="adjustTitle" tabindex="-1">Today's weather</h2>
+            <p id="weatherEffectiveStatus" class="small-meta"></p>
+          </div>
+          <button id="closeAdjustBtn" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+        </div>
+        <ol id="hourStrip" class="hour-strip" hidden></ol>
+        <p id="weatherGenerateStatus" class="small-meta"></p>
+        <div class="context-controls">
+            <label class="field">
+              <span>Use</span>
+              <select id="contextMode">
+                <option value="automatic">Local forecast</option>
+                <option value="manual">What I enter</option>
+              </select>
+            </label>
+
+            <label id="staleWeatherControl" class="toggle-row" hidden>
+              <input id="acceptStaleWeather" type="checkbox">
+              <span>Use the last reading anyway</span>
+            </label>
+
+            <div id="manualContextInputs" class="weather-inputs">
+              <label class="field">
+                <span>Temperature</span>
+                <div class="input-with-suffix">
+                  <input id="manualTemperature" type="number" inputmode="decimal" min="-100" max="160" placeholder="72">
+                  <span id="temperatureUnitSuffix">&deg;F</span>
+                </div>
+              </label>
+              <label class="field">
+                <span>Conditions</span>
+                <select id="manualCondition">
+                  <option value="unknown">Not specified</option>
+                  <option value="clear">Clear</option>
+                  <option value="cloudy">Cloudy</option>
+                  <option value="rain">Rain</option>
+                  <option value="snow">Snow</option>
+                  <option value="wind">Windy</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>To you it feels</span>
+              <select id="feelsAdjustment">
+                <option value="same">As reported</option>
+                <option value="colder">Colder</option>
+                <option value="warmer">Warmer</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Your day</span>
+              <select id="contextExposure">
+                <option value="outdoors">Mostly outdoors</option>
+                <option value="indoors">Mostly indoors</option>
+              </select>
+            </label>
+            <label class="toggle-row">
+              <input id="expectRain" type="checkbox">
+              <span>Expecting rain</span>
+            </label>
+            <label class="toggle-row">
+              <input id="ignoreWeather" type="checkbox">
+              <span>Ignore weather today</span>
+            </label>
+        </div>
+        <button id="manageWeatherBtn" class="secondary-button" type="button">Weather settings</button>
+        <h3 class="sheet-heading">Start with a piece</h3>
+        <div class="build-around-controls">
+          <label class="field">
+            <span>Kind</span>
+            <select id="buildAroundCategorySelect"></select>
+          </label>
+          <label id="buildAroundItemField" class="field" hidden>
+            <span>Item</span>
+            <select id="buildAroundSelect"></select>
+          </label>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="feedbackDialog" class="item-dialog sheet" aria-labelledby="feedbackTitle">
       <form id="feedbackForm" class="item-form" method="dialog">
         <div class="dialog-header">
           <div>
-            <p class="eyebrow">Combo banned</p>
-            <h2>What was wrong?</h2>
+            <p class="eyebrow">You won't see it again</p>
+            <h2 id="feedbackTitle">What was wrong?</h2>
           </div>
-          <button id="dismissFeedbackBtn" class="icon-button" type="button" aria-label="Skip feedback">x</button>
+          <button id="dismissFeedbackBtn" class="icon-button" type="button" aria-label="Skip feedback"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
-        <p class="small-meta">Optional. This helps preserve what you meant without changing closet rules automatically.</p>
         <div id="feedbackChoices" class="feedback-choices"></div>
         <label id="feedbackOtherField" class="field" hidden>
           <span>Other note</span>
@@ -743,13 +786,17 @@
     <script>
       // Register before application initialization so an older cached bundle can upgrade safely.
       if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-        navigator.serviceWorker.register("./sw.js?v=1.6.5", { updateViaCache: "none" }).catch(() => {});
+        navigator.serviceWorker.register("./sw.js?v=2.0.0", { updateViaCache: "none" }).catch(() => {});
       }
     </script>
-    <script src="./context-engine.js?v=1.6.5" defer></script>
-    <script src="./smart-closet.js?v=1.6.5" defer></script>
-    <script src="./insights.js?v=1.6.5" defer></script>
-    <script src="./manual-slots.js?v=1.6.5" defer></script>
-    <script src="./app.js?v=1.6.5" defer></script>
+    <script src="./garments.js?v=2.0.0" defer></script>
+    <script src="./context-engine.js?v=2.0.0" defer></script>
+    <script src="./smart-closet.js?v=2.0.0" defer></script>
+    <script src="./insights.js?v=2.0.0" defer></script>
+    <script src="./manual-slots.js?v=2.0.0" defer></script>
+    <script src="./stylist.js?v=2.0.0" defer></script>
+    <script src="./signals.js?v=2.0.0" defer></script>
+    <script src="./art.js?v=2.0.0" defer></script>
+    <script src="./app.js?v=2.0.0" defer></script>
   </body>
 </html>

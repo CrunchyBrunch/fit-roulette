@@ -10,6 +10,12 @@ async function select(page, id) {
   await page.locator("#manualItemSearch").fill(name);
   await page.locator(`input[name='manualItem'][value='${id}']`).check();
 }
+// v2.0 navigation: Insights sits beside Outfits on the History tab.
+async function go(page, screen) {
+  if (screen !== "insights") return page.locator(`.tab-button[data-screen='${screen}']`).click();
+  await page.locator(".tab-button[data-screen='history']").click();
+  return page.locator("#screen-history [data-segment='insights']").click();
+}
 async function selected(page) { return page.evaluate(() => window.__fitRouletteTest.getManualSelectedItemIds()); }
 
 async function verifyPresentation(browser, url, options) {
@@ -18,7 +24,7 @@ async function verifyPresentation(browser, url, options) {
     if (options.enlargedText) await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
     const before = await storage(page);
     for (const screen of ["generate", "closet", "history", "insights", "settings"]) {
-      await page.locator(`[data-screen='${screen}']`).click();
+      await go(page, screen);
       assert.equal(await page.getByRole("button", { name: "Add item", exact: true }).count(), 1);
       await page.locator("#quickAddBtn").click();
       assert.equal(await page.locator("#screen-closet").isVisible(), true);
@@ -44,9 +50,9 @@ async function verifyPresentation(browser, url, options) {
     assert.equal(await page.locator("#closetFilterCount").textContent(), "0 active");
     assert.equal(await page.locator(".closet-card .garment-tile").count(), 5);
     assert.equal(await page.locator(".garment-tile:not([aria-hidden='true'])").count(), 0);
-    assert.match(await page.locator("[data-item-id='layer']").textContent(), /Plum Smoke|Custom Plum/);
+    assert.match(await page.locator(".closet-card[data-item-id='layer']").textContent(), /Plum Smoke|Custom Plum/);
 
-    await page.locator("[data-screen='history']").click();
+    await go(page, "history");
     await page.locator("#manualLogHistoryBtn").click();
     assert.equal(await page.locator("#manualLogDialogTitle").evaluate((node) => document.activeElement === node), true);
     assert.equal(await page.locator("#manualLogDialogTitle").evaluate((node) => getComputedStyle(node).outlineStyle), "none");
@@ -81,22 +87,23 @@ async function verifyPresentation(browser, url, options) {
     assert.notEqual(await page.locator("#manualLogDialogTitle").evaluate((node) => getComputedStyle(node).outlineStyle), "none");
     await page.keyboard.press("Escape");
 
-    await page.locator("[data-screen='generate']").click();
+    await go(page, "generate");
     await page.locator("#occasionSelect").selectOption("casual");
     await page.emulateMedia({ reducedMotion: "reduce" });
     const pending = await page.evaluate(async () => {
       const api = window.__fitRouletteTest;
       const first = api.generateAndRender(); const second = api.generateAndRender();
       const node = document.querySelector("#generationStatus");
-      const result = { deduplicated: first === second, active: node.classList.contains("is-pending"), announcement: node.textContent, reducedAnimation: getComputedStyle(node, "::before").animationName };
+      const result = { deduplicated: first === second, active: node.classList.contains("is-pending"), announcement: node.textContent, reducedAnimation: getComputedStyle(document.querySelector("#rerollBtn svg")).animationName };
       await first;
       return { ...result, complete: !node.classList.contains("is-pending") };
     });
     assert.equal(pending.deduplicated, true); assert.equal(pending.active, true); assert.equal(pending.complete, true);
     assert.match(pending.announcement, /Building your fit/); assert.equal(pending.reducedAnimation, "none");
-    assert((await page.locator(".result-item .garment-tile").count()) >= 3);
+    assert((await page.locator(".outfit-figure .figure-piece").count()) >= 3, "The outfit is drawn.");
+    assert((await page.locator(".result-item .piece-button").count()) >= 3, "Every piece is also a labeled button.");
     const runtimeBefore = await page.evaluate(() => JSON.stringify([window.__fitRouletteTest.getState(), window.__fitRouletteTest.getCurrentOutfit(), window.__fitRouletteTest.getRerollSession()]));
-    await page.locator("[data-screen='insights']").click();
+    await go(page, "insights");
     assert.equal(await page.getByRole("heading", { name: "What your logs include", exact: true }).count(), 1);
     await page.locator(".insights-disclosure").nth(2).locator("summary").first().click();
     await page.locator("#insightsRangeSelect").selectOption("30");
@@ -124,7 +131,7 @@ async function verifyHistoryGuardrails(browser, url) {
       const set = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) { if (key === "fitRoulette.v1") window.__writes++; return set.call(this, key, value); };
     });
-    await page.locator("[data-screen='history']").click();
+    await go(page, "history");
     const original = await page.evaluate(() => JSON.parse(JSON.stringify(window.__fitRouletteTest.getState().history[0])));
     const edit = page.locator("[data-log-id='log-generated'] [data-action='edit-log']");
     await edit.click(); assert.equal(await page.locator("#manualSlotNotice").isVisible(), true);
@@ -151,14 +158,14 @@ async function verifyHistoryGuardrails(browser, url) {
     await select(page, "top-one"); await select(page, "top-two");
     assert.deepEqual(await selected(page), ["top-two"]);
     await select(page, "sweater"); assert.deepEqual(await selected(page), ["top-two", "sweater"]);
-    await select(page, "layer"); assert.deepEqual(await selected(page), ["top-two", "layer"]);
+    await select(page, "layer"); assert.deepEqual(await selected(page), ["top-two", "sweater", "layer"], "A shirt, a sweater and a jacket can be logged together.");
     await page.locator("#manualLogSubmitBtn").click();
     assert.equal(await page.evaluate(() => window.__writes), 3);
     assert.equal(await page.locator("#manualLogHistoryBtn").evaluate((node) => node === document.activeElement), true);
     const after = await storage(page);
     for (const key of Object.keys(before).filter((key) => key.includes("recovery"))) assert.equal(after[key], before[key]);
     assert.deepEqual(issues, []);
-    return { legacyNoteAndDatePreserveEvidence: true, slotReplacement: true, basePlusLayer: true, successfulWrites: 3, discardWrites: 0, recoveryByteEquivalent: true };
+    return { legacyNoteAndDatePreserveEvidence: true, slotReplacement: true, threeLayers: true, successfulWrites: 3, discardWrites: 0, recoveryByteEquivalent: true };
   } finally { await context.close(); }
 }
 
@@ -186,30 +193,30 @@ async function verifyDisplayAndOffline(browser, url) {
     page.on("request", (request) => { if (!request.url().startsWith(url)) externalRequests.push(request.url()); });
     await page.goto(url);
     const before = await storage(page);
-    await page.locator("[data-screen='closet']").click();
-    assert.match(await page.locator("[data-item-id='top-one']").innerText(), /Needs review/i);
+    await go(page, "closet");
+    assert.match(await page.locator(".closet-card[data-item-id='top-one']").innerText(), /Needs review/i);
     assert.equal(await page.locator(".closet-optional-detail:visible").count(), 0);
     await page.locator("#closetDensityBtn").click();
     assert((await page.locator(".closet-optional-detail:visible").count()) > 0);
     await page.locator("#closetFilterDetails > summary").click();
     await page.locator("#closetStatus").selectOption("all");
-    assert.match(await page.locator("[data-item-id='unavailable']").innerText(), /Unavailable/);
+    assert.match(await page.locator(".closet-card[data-item-id='unavailable']").innerText(), /Unavailable/);
     const tile = await page.evaluate(() => {
       const render = window.__fitRouletteTest.renderGarmentTile;
       return { missing: render(), unknown: render({ category: "unknown", primaryColor: "Mystery shade" }), pattern: render({ category: "top", primaryColor: "Navy", pattern: "striped" }) };
     });
-    assert.match(tile.missing, /title="Garment"/); assert.match(tile.missing, /color-swatch-custom/);
-    assert.match(tile.unknown, /M5 4h10v12H5z/); assert.match(tile.unknown, /color-swatch-custom/);
-    assert.match(tile.pattern, /pattern-striped/); assert.match(tile.pattern, /≋/);
-    await page.locator("[data-screen='generate']").click();
+    for (const markup of Object.values(tile)) assert.match(markup, /<svg[^>]*class="garment-art"[^>]*aria-hidden="true"/);
+    assert.match(tile.pattern, /<pattern /, "Patterns are drawn, not implied by color alone.");
+    assert(!/<pattern /.test(tile.unknown), "Unknown garments must not get an invented pattern.");
+    await go(page, "generate");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const animation = await page.evaluate(async () => {
       const pending = window.__fitRouletteTest.generateAndRender();
-      const name = getComputedStyle(document.querySelector("#generationStatus"), "::before").animationName;
+      const name = getComputedStyle(document.querySelector("#rerollBtn svg")).animationName;
       await pending; return name;
     });
-    assert.equal(animation, "generation-pulse");
-    await page.locator("[data-screen='insights']").click();
+    assert.equal(animation, "spin");
+    await go(page, "insights");
     await page.locator(".insights-disclosure").nth(2).locator("summary").first().click();
     await page.locator("#insightsRangeSelect").selectOption("90");
     await page.locator("#runCoverageBtn").click(); await page.locator("#coverageStatus").filter({ hasText: /complete/ }).waitFor();
@@ -217,13 +224,13 @@ async function verifyDisplayAndOffline(browser, url) {
     assert.deepEqual(await storage(page), before);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v1.6.5")).match("./manual-slots.js?v=1.6.5"))), true);
+    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v2.0.0")).match("./stylist.js?v=2.0.0"))), true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "load" });
     assert.deepEqual(await storage(page), before);
-    await page.locator("[data-screen='closet']").click();
+    await go(page, "closet");
     assert.equal(await page.locator("#closetDensityBtn").getAttribute("aria-pressed"), "false");
-    await page.locator("[data-screen='history']").click(); await page.locator("#manualLogHistoryBtn").click();
+    await go(page, "history"); await page.locator("#manualLogHistoryBtn").click();
     await select(page, "top-one"); await select(page, "top-two");
     assert.deepEqual(await selected(page), ["top-two"]);
     await page.locator("#closeManualLogBtn").click(); await page.locator("#discardHistoryExitBtn").click();

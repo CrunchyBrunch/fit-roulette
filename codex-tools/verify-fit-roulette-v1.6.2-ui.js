@@ -129,7 +129,7 @@ async function verifyResponsive(browser, baseUrl, options) {
   try {
     if (options.enlargedText) await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
     await page.getByRole("button", { name: "Closet", exact: true }).click();
-    assert.equal(await page.locator(".closet-card .closet-category-icon svg").count(), 5);
+    assert.equal(await page.locator(".closet-card .garment-tile svg").count(), 5);
     assert.equal(await page.locator("#closetFilterCount").textContent(), "0 active");
     await page.locator("#closetFilterDetails").evaluate((node) => { node.open = true; });
     await page.locator("#closetColor").selectOption("Plum Smoke");
@@ -286,7 +286,7 @@ async function verifySuggestionAndSwapBoundaries(browser, baseUrl) {
       window.__fitRouletteTest.setCurrentOutfit({ occasion: "casual", buildAroundId: "", items: [top, bottom, shoes], score: 100, context: { source: "none" } });
       window.__fitRouletteTest.renderResult();
     });
-    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
     const swapButton = page.locator("[data-result-item-id='top-one'] [data-result-action='swap']");
     await swapButton.focus();
     await swapButton.click();
@@ -308,16 +308,16 @@ async function verifyGeneration(browser, baseUrl) {
   try {
     const before = await page.evaluate(() => localStorage.getItem("fitRoulette.v1"));
     const immediate = await page.evaluate(() => {
-      document.querySelector("#generateBtn").click();
-      return { disabled: document.querySelector("#generateBtn").disabled, status: document.querySelector("#generationStatus").textContent, busy: document.querySelector("#outfitResult").getAttribute("aria-busy") };
+      document.querySelector("#rerollBtn").click();
+      return { disabled: document.querySelector("#rerollBtn").disabled, status: document.querySelector("#generationStatus").textContent, busy: document.querySelector("#outfitResult").getAttribute("aria-busy") };
     });
     assert.equal(immediate.disabled, true);
     assert.equal(immediate.busy, "true");
-    assert.match(immediate.status, /Building your fit/);
+    assert.match(immediate.status, /Finding another fit/);
     const started = Date.now();
     await page.locator("#generationStatus").filter({ hasText: /Fit ready|No fit matched/ }).waitFor({ timeout: 10000 });
     const durationMs = Date.now() - started;
-    assert(durationMs < 3000, `History-heavy generation took ${durationMs}ms after the paint checkpoint.`);
+    assert(durationMs < 1000, `History-heavy generation took ${durationMs}ms.`);
     assert.equal(await page.evaluate(() => localStorage.getItem("fitRoulette.v1")), before, "Generation without logging must not write product state.");
     assert.equal(await page.evaluate(() => window.__locationRequests), 0);
     assert.deepEqual(externalRequests, []);

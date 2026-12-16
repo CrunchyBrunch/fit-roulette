@@ -29,7 +29,7 @@ assert(app.includes('target.setAttribute?.("aria-describedby", messageId)'));
 assert(html.includes('id="weatherPreferenceStatus"'));
 assert(html.includes('id="weatherAvailabilityStatus"'));
 assert(html.includes('id="weatherEffectiveStatus"'));
-assert(html.includes("Fit Roulette ranks valid outfits using occasion, compatibility, your preferences, current context, and wear history."));
+assert(html.includes('id="outfitWhy"') && app.includes("function whyLines("), "Every outfit must say why it was picked.");
 assert(css.includes(".selection-indicator"));
 assert(css.includes(".field-error::before"));
 assert(css.includes(".has-error"));

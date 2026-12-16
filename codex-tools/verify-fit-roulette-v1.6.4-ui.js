@@ -2,68 +2,76 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {loadPlaywright, browserExecutable, serve, freshPage, item} = require('./verify-fit-roulette-v1.6.2-ui.js');
 
-// Regression: auto-placement of a third child in a two-column grid moves
-// Swap below the tile and squeezes the garment copy into the auto column.
+// Regression: in v1.6.3 the garment name was squeezed and its controls wrapped.
+// v2.0 draws the outfit beside a list, so the contract is now: the figure and
+// the list never overlap, nothing overflows, and every piece stays usable.
 async function verify(browser, url, width, enlarged, colorScheme) {
   const {context, page, issues, externalRequests} = await freshPage(browser, url, {width, colorScheme});
   try {
     if (enlarged) await page.evaluate(() => document.documentElement.style.fontSize = '24px');
-    const before = await page.evaluate(() => JSON.stringify(localStorage));
-    await page.locator('#occasionSelect').selectOption('casual');
-    await page.locator('#generateBtn').click();
-    await page.locator('#generationStatus').filter({hasText:/Fit ready/}).waitFor();
-    await page.waitForFunction(() => {
-      const card = document.querySelector('.result-card'), header = document.querySelector('.app-header');
-      const y = card.getBoundingClientRect().top, bottom = header.getBoundingClientRect().bottom;
-      // A short page may clamp scrolling at its bottom; heading visibility,
-      // not an exact scroll position, is the user-facing contract.
-      return y >= bottom && y + 48 < window.innerHeight;
-    }, null, {timeout:5000});
+    const closet = () => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('fitRoulette.v1')).sort()));
+    const before = await closet();
+    await page.locator('#rerollBtn').waitFor({state:'visible'});
     const belt = item('belt', 'belt', {name:'Belt'});
     await page.evaluate(belt => {
       const api = window.__fitRouletteTest;
       const items = api.getState().wardrobe.filter(i => ['top-one','bottom','shoes','layer'].includes(i.id));
       items.find(i => i.category === 'bottom').beltMode = 'optional';
-      api.setCurrentOutfit({occasion:'casual',items:[...items,belt],automaticLayerId:'layer'});
+      api.getState().wardrobe.push(belt);
+      api.setCurrentOutfit({occasion:'casual',items:[...items,belt],topId:'top-one',midId:'',shellId:'layer',automaticLayerId:'layer',buildAroundId:''});
       api.renderResult();
     }, belt);
-    assert.equal(await page.locator('[data-result-action="remove-layer"]').count(), 1);
-    assert.equal(await page.locator('[data-result-action="remove-belt"]').count(), 1);
     for (const long of [false,true]) {
       if (long) await page.evaluate(() => {
         const api=window.__fitRouletteTest, outfit=api.getCurrentOutfit();
-        outfit.items[0].name='ExtraordinarilyLongUnbrokenGarmentName'.repeat(4);
-        outfit.items[0].primaryColor='CustomUnclassifiedColorName'.repeat(5);
+        outfit.items[0].name='ExtraordinarilyLongUnbrokenGarmentName'.repeat(3);
         api.renderResult();
       });
-      const rows = await page.locator('.result-item').evaluateAll(nodes => nodes.map(row => {
+      const layout = await page.evaluate(() => {
         const rect = n => { const r=n.getBoundingClientRect(); return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height}; };
-        const tile=row.querySelector('.garment-tile'),copy=row.querySelector('.result-item-copy');
-        return {row:rect(row),tile:rect(tile),copy:rect(copy),buttons:[...row.querySelectorAll('button')].map(rect),overflow:row.scrollWidth-row.clientWidth};
-      }));
-      for (const r of rows) {
-        assert(r.copy.x > r.tile.x && r.copy.width > r.tile.width, 'Garment copy must have the flexible text column');
-        assert(r.overflow <= 1, 'Result content must not overflow');
-        for (const b of r.buttons) assert(b.x >= r.row.x && b.right <= r.row.right+1 && b.height>=44, 'Contained usable action');
-        if (r.buttons.length===1) assert(r.buttons[0].y < r.copy.bottom && r.buttons[0].bottom > r.copy.y, 'Single Swap stays beside garment');
-        if (r.buttons.length===2) assert(Math.abs(r.buttons[0].y-r.buttons[1].y)<1, 'Layer/Belt actions share one action row');
-        if (!long && !enlarged && r.buttons.length===1) assert(r.row.height<130, 'Ordinary result row remains compact');
+        const stage=document.querySelector('#stage');
+        return {stage:rect(stage),figure:rect(document.querySelector('.stage-figure')),list:rect(document.querySelector('.result-list')),
+          rows:[...document.querySelectorAll('.result-item')].map(row => ({row:rect(row),button:rect(row.querySelector('button')),name:rect(row.querySelector('.item-name')),overflow:row.scrollWidth-row.clientWidth}))};
+      });
+      assert.equal(layout.rows.length, 5);
+      assert(layout.figure.right <= layout.list.x + 1, 'The figure and the list must not overlap');
+      assert(layout.figure.height > 120 && layout.figure.width > 90, 'The figure must stay large enough to read');
+      for (const r of layout.rows) {
+        assert(r.overflow <= 1, 'Piece names must not overflow');
+        assert(r.name.right <= layout.stage.right + 1, 'Piece names must stay on the stage');
+        assert(r.button.height >= 34 && r.button.width >= 90, 'Every piece needs a usable target');
       }
+      if (!long) assert(layout.rows.every(r => r.row.bottom <= layout.stage.bottom + 1), 'Ordinary outfits fit on the stage');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
-      if(process.env.FIT_ROULETTE_EVIDENCE_DIR) await page.locator('.result-card').screenshot({path:path.join(process.env.FIT_ROULETTE_EVIDENCE_DIR,`result-${width}-${colorScheme}-${enlarged?'large':'normal'}-${long?'long':'short'}.png`)});
+      if(process.env.FIT_ROULETTE_EVIDENCE_DIR) await page.locator('#stage').screenshot({path:path.join(process.env.FIT_ROULETTE_EVIDENCE_DIR,`stage-${width}-${colorScheme}-${enlarged?'large':'normal'}-${long?'long':'short'}.png`)});
     }
+    // "Wear it" and every reason are reachable above the tab bar.
+    for (const selector of ['#logBtn','[data-reason="dislike"]']) {
+      const target = page.locator(selector);
+      await target.scrollIntoViewIfNeeded();
+      await page.evaluate(selector => { const n=document.querySelector(selector), b=n.getBoundingClientRect(), bar=document.querySelector('.tabbar').getBoundingClientRect(); if (b.bottom > bar.top) scrollBy(0, b.bottom - bar.top + 8); }, selector);
+      assert.equal(await page.evaluate(selector => { const n=document.querySelector(selector), b=n.getBoundingClientRect(); return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)?.closest(selector)===n; }, selector), true, `${selector} must be reachable`);
+      assert((await target.boundingBox()).height >= 44);
+    }
+    await page.evaluate(() => scrollTo(0,0));
     await page.keyboard.press('Tab');
-    const action=page.locator('[data-result-action="swap"]').first(); await action.focus();
+    const action=page.locator('[data-item-id="layer"][data-result-action="swap"]'); await action.focus();
     assert.notEqual(await action.evaluate(n=>getComputedStyle(n).outlineStyle),'none');
-    await page.keyboard.press('Enter'); await page.locator('#swapDialog').waitFor({state:'visible'}); await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter'); await page.locator('#swapDialog').waitFor({state:'visible'});
+    assert.equal(await page.locator('[data-piece-action="remove"]').count(), 1, 'A layer can be left out');
+    await page.keyboard.press('Escape');
     assert.equal(await action.evaluate(n=>n===document.activeElement),true);
-    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),before);
+    assert.equal(await closet(),before);
     assert.deepEqual(issues,[]); assert.deepEqual(externalRequests,[]);
-    return {width,enlarged,colorScheme,layout:true,scroll:true,keyboard:true,storageUnchanged:true};
+    return {width,enlarged,colorScheme,layout:true,reachable:true,keyboard:true,closetUnchanged:true};
   } finally {await context.close();}
 }
 (async()=>{
-  const server=await serve(), browser=await loadPlaywright().chromium.launch({executablePath:browserExecutable(),headless:true});
-  try { const results=[]; for(const width of [320,359,768,1280]) for(const enlarged of [false,true]) for(const colorScheme of ['light','dark']) results.push(await verify(browser,`http://127.0.0.1:${server.address().port}/`,width,enlarged,colorScheme)); console.log(JSON.stringify({ok:true,results})); }
-  finally {await browser.close();await new Promise(r=>server.close(r));}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+  const {chromium}=loadPlaywright(), server=await serve();
+  const browser=await chromium.launch({executablePath:browserExecutable(),headless:true});
+  try {
+    const url=`http://127.0.0.1:${server.address().port}/`, results=[];
+    for(const width of [320,359,768,1280]) for(const enlarged of [false,true]) for(const colorScheme of ['light','dark']) results.push(await verify(browser,url,width,enlarged,colorScheme));
+    console.log(JSON.stringify({ok:true,results}));
+  } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(error=>{console.error(error);process.exitCode=1;});
