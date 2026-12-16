@@ -52,10 +52,17 @@ Same closet and weather, one year. v1.6.5 was told each day's coldest temperatur
 | Warm enough at 10 °C or below | 110 of 219 | 219 of 219 | 187 of 236 | 236 of 236 |
 | Shorts in the cold | 14 | 0 | 14 | 0 |
 | Sweater with hoodie | 56 | 0 | 46 | 0 |
-| Same shoes two days running | 50 | 2 | 42 | 0 |
-| Median time per pick | 373 ms | 4 ms | 421 ms | 3 ms |
+| Same shoes two days running | 50 | 1 | 42 | 0 |
+| Median time per pick | 373 ms | 6 ms | 421 ms | 5 ms |
 
 "Warm enough" means within 0.25 clo of the curve above, so that row partly tests the picker against its own target. The other rows do not. Times are from one Windows computer, and the old figure includes drawing the screen. Counts for 2.0 can shift by a day or two as weights change; the verifier holds the limits.
+
+Speed in Chromium slowed 4x, with 60 pieces, 2,400 logs and a freezing day. This is a stress test, not an iPhone measurement.
+
+| Median of 5 | v1.6.5 | 2.0 |
+|---|---|---|
+| Open the app | 1.9 s | 0.9 s |
+| Show another outfit | 7.2 s | 0.14 s |
 
 Rain-avoid shoes were worn on 51 wet Chicago days by both versions. In that closet, every Work shoe is marked to avoid rain. 2.0 says so on those days.
 
@@ -77,8 +84,9 @@ In simulation (`codex-tools/simulate-taste.js`):
 |---|---|---|
 | Chooses at random, 180 people | 0 | – |
 | Chooses at random, tested 10 times over 120 days, 100 people | 0 | – |
-| Clear preferences, 120 days | 18 of 24 | 18 of 18 |
-| Strong preferences, 60 days | 17 of 24 | 17 of 17 |
+| Clear preferences, 60 days | 8 of 24 | 8 of 8 |
+| Clear preferences, 120 days | 13 of 24 | 13 of 13 |
+| Strong preferences, 60 days | 19 of 24 | 19 of 19 |
 
 These people like and dislike things in the same terms the model uses. Real taste is messier, so expect weaker results.
 

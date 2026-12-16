@@ -1444,6 +1444,11 @@
     return `<span class="garment-tile" aria-hidden="true">${Art.piece(item)}</span>`;
   }
 
+  // Drawing years of outfits would slow every launch, so History starts with
+  // the latest ones and adds more when asked.
+  const HISTORY_PAGE = 30;
+  let historyShown = HISTORY_PAGE;
+
   function renderHistory() {
     const list = $("#historyList");
     const records = [...appState.history].sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -1453,7 +1458,8 @@
       return;
     }
 
-    list.innerHTML = records.map((record) => {
+    const older = records.length - historyShown;
+    list.innerHTML = records.slice(0, historyShown).map((record) => {
       const items = displayOutfitItems(record.itemIds.map((id) => snapshotOrItem(record, id)).filter(Boolean));
       return `
         <article class="history-card" data-log-id="${escapeAttribute(record.id)}">
@@ -1477,7 +1483,7 @@
           </div>
         </article>
       `;
-    }).join("");
+    }).join("") + (older > 0 ? `<button class="secondary-button" type="button" data-action="show-older">Show older (${older})</button>` : "");
   }
 
   function historyContextLabel(context) {
@@ -2185,6 +2191,13 @@
   function handleHistoryAction(event) {
     const button = event.target.closest("[data-action]");
     if (!button) return;
+    if (button.dataset.action === "show-older") {
+      const next = historyShown;
+      historyShown += HISTORY_PAGE * 2;
+      renderHistory();
+      $$("#historyList .history-card")[next]?.querySelector?.("button")?.focus?.({ preventScroll: true });
+      return;
+    }
     const card = button.closest("[data-log-id]");
     const logId = card?.dataset.logId;
     if (!logId) return;
