@@ -54,3 +54,14 @@ Acceptance and return: [checks, evidence, unresolved findings, and any decision 
 - For changes to cached app assets, synchronize the app version, HTML query versions, service-worker cache, and release notes per the existing release process. Documentation/tooling-only changes need no app version bump.
 - Review the diff, commit to a task branch, push without force, and open a draft PR with scope, root cause where established, preserved contracts, exact verification results, and deferred/manual checks.
 - The owner grants standing authorization to route and carry out technical engineering work through PRs that follow these scope, verification, review, and documentation rules. Personal JSON exports are optional. Use the release workflow in `README.md` for merge and Pages verification.
+
+## Optional brand assets
+
+The [Fit Roulette brand handoff](design/brand/ADMIN_HANDOFF.md) contains the vector artwork, tokens and adoption notes. Admin chooses whether and when to use them.
+
+## Design capabilities
+
+- For meaningful UI work, start with `design/brand/`, the existing interface and the assigned roadmap scope. Use OpenAI `frontend-skill` for hierarchy and frontend quality, and Product Design's audit/design-qa skills for screenshot-backed flow and accessibility review. Use ideation for approved design exploration.
+- Taste Skill (`design-taste-frontend`) is supplementary. Project brand, native HTML/CSS/JavaScript architecture, accessibility, performance and functional contracts take precedence over its landing-page defaults, font choices, motion, frameworks and generated palettes. Use the existing user-level installation. Review any script before execution and follow owner approval rules for new hooks, plugins, services or external data access.
+- Inspect rendered screenshots in both themes at narrow mobile and larger widths, including enlarged text, keyboard focus and relevant empty/error states. Keep reduced motion, offline behavior and physical-device limits visible. Use synthetic data. Avoid generic styling and decorative complexity.
+- Admin selects applicable capabilities in each assignment. Engineering owns implementation and PR Audit owns independent verification. Capability availability does not authorize a redesign or change roadmap priority. See the brand handoff for the installation review and adoption recommendations.

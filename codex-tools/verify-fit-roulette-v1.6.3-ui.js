@@ -217,7 +217,7 @@ async function verifyDisplayAndOffline(browser, url) {
     assert.deepEqual(await storage(page), before);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v1.6.4")).match("./manual-slots.js?v=1.6.4"))), true);
+    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v1.6.5")).match("./manual-slots.js?v=1.6.5"))), true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "load" });
     assert.deepEqual(await storage(page), before);
