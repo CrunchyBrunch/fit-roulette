@@ -89,7 +89,7 @@ async function verifyWorkflow(browser, baseUrl) {
     await tshirt.click();
     assert.equal(await tshirt.getAttribute("aria-pressed"), "true");
     assert.equal(await tshirt.evaluate((node) => document.activeElement === node), true);
-    assert.equal(await tshirt.locator(".selection-indicator").evaluate((node) => getComputedStyle(node).display), "inline");
+    assert.notEqual(await tshirt.locator(".selection-indicator").evaluate((node) => getComputedStyle(node).display), "none");
     assert.match(await page.locator("#presetStatus").textContent(), /Applied T-Shirt preset/);
     assert.equal(await page.locator("#itemReviewNotice").isHidden(), true);
 
@@ -173,6 +173,7 @@ async function verifyWorkflow(browser, baseUrl) {
     await page.locator("#closeItemDialogBtn").click();
     assert.equal(await edit.evaluate((node) => document.activeElement === node), true);
 
+    await page.locator("#closetDensityBtn").click();
     await page.locator('[data-item-id] [data-action="add-similar"]').click();
     assert.equal(await page.locator("#itemDialogTitle").evaluate((node) => document.activeElement === node), true);
     assert.equal(await page.locator("#itemName").evaluate((node) => document.activeElement === node), false);
@@ -264,13 +265,13 @@ async function verifyWeatherCommunication(browser, baseUrl) {
     assert.match(report.snapshots.off.availability, /Not enabled/);
     assert.match(report.snapshots.cached.preference, /On/);
     assert.match(report.snapshots.cached.availability, /Cached/);
-    assert.match(report.snapshots.manual.effective, /Manual context/);
-    assert.match(report.snapshots.ignored.effective, /Ignored/);
+    assert.match(report.snapshots.manual.effective, /the weather you entered/);
+    assert.match(report.snapshots.ignored.effective, /any weather/);
     assert.match(report.snapshots.stale.availability, /Stale/);
-    assert.match(report.snapshots.stale.effective, /Accepted stale/);
+    assert.match(report.snapshots.stale.effective, /an older reading/);
     assert.match(report.snapshots.unavailable.preference, /On/);
     assert.match(report.snapshots.unavailable.availability, /Unavailable/);
-    assert.match(report.snapshots.after.effective, /This outfit used: Neutral context/);
+    assert.match(report.snapshots.after.effective, /Dressed for a mild day/);
     assert(!/latitude|longitude|accuracy|coordinates|providerurl|weatherurl/i.test(report.persisted));
     assert.deepEqual(issues, []);
     return report.snapshots;
@@ -375,9 +376,10 @@ async function verifyDailyWorkflowFixes(browser, baseUrl, width, colorScheme) {
     assert.equal(await quickAdd.evaluate((node) => document.activeElement === node), true);
 
     await page.locator('[data-screen="closet"]').click();
-    const sourceCard = page.locator("[data-item-id]").first();
+    const sourceCard = page.locator(".closet-card[data-item-id]").first();
     const sourceName = (await sourceCard.locator("h3").textContent()).trim();
     const beforeDuplicate = await page.evaluate(() => window.__fitRouletteTest.getState().wardrobe.length);
+    if (await page.locator("#closetDensityBtn").getAttribute("aria-pressed") !== "true") await page.locator("#closetDensityBtn").click();
     await sourceCard.locator('[data-action="add-similar"]').click();
     await page.locator("#itemName").fill(`  ${sourceName.toUpperCase()}  `);
     await page.locator('#itemForm button[type="submit"]').click();

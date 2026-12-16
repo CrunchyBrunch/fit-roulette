@@ -158,6 +158,13 @@ async function freshPage(browser, baseUrl, options = {}) {
   return { context, page, issues, externalRequests, payload };
 }
 
+// v2.0 navigation: Insights sits beside Outfits on the History tab.
+async function openInsights(page) {
+  if (await page.locator("#screen-insights").isVisible()) return;
+  await page.locator('.tab-button[data-screen="history"]').click();
+  await page.locator('#screen-history [data-segment="insights"]').click();
+}
+
 async function verifyInsights(browser, baseUrl, options) {
   const { context, page, issues, externalRequests, payload } = await freshPage(browser, baseUrl, options);
   try {
@@ -167,12 +174,14 @@ async function verifyInsights(browser, baseUrl, options) {
     const recoveryBefore = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("fitRoulette.v1.recovery.")).sort());
 
     const tabs = page.locator(".tab-button");
-    assert.equal(await tabs.count(), 5);
-    assert.deepEqual(await tabs.allTextContents(), ["Generate", "Closet", "History", "Insights", "Data"]);
-    await page.getByRole("button", { name: "Insights", exact: true }).click();
-    assert.equal(await page.locator('[data-screen="insights"]').getAttribute("aria-current"), "page");
-    const activeBorderWidth = await page.locator('[data-screen="insights"]').evaluate((node) => parseFloat(getComputedStyle(node).borderTopWidth));
-    assert.equal(activeBorderWidth, options.forcedColors === "active" ? 2 : 1, "Forced-color boundaries must not leak into ordinary layouts.");
+    assert.deepEqual((await page.locator(".tabbar .tab-button").allTextContents()).map((text) => text.trim()), ["Today", "Closet", "History"]);
+    assert.equal(await tabs.count(), 4);
+    await openInsights(page);
+    const segment = page.locator('#screen-insights [data-segment="insights"]');
+    assert.equal(await segment.getAttribute("aria-current"), "page");
+    assert.equal(await page.locator('.tab-button[data-screen="history"]').getAttribute("aria-current"), "page", "Insights keeps its parent tab lit.");
+    const activeBorderWidth = await segment.evaluate((node) => parseFloat(getComputedStyle(node).borderTopWidth));
+    assert.equal(activeBorderWidth, options.forcedColors === "active" ? 2 : 0, "Forced-color boundaries must not leak into ordinary layouts.");
     assert.equal(await page.locator("#screen-insights").isVisible(), true);
     assert.equal(await page.getByRole("heading", { name: "Closet setup", level: 3, exact: true }).count(), 1);
     assert.equal(await page.getByRole("heading", { name: "Inside your closet" }).count(), 1);
@@ -231,22 +240,24 @@ async function verifyInsights(browser, baseUrl, options) {
 
     const countBeforeVisits = await page.locator("#screen-insights .insight-card").count();
     for (let index = 0; index < 8; index += 1) {
-      await page.getByRole("button", { name: "Data", exact: true }).click();
-      await page.getByRole("button", { name: "Insights", exact: true }).click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await openInsights(page);
     }
     assert.equal(await page.locator("#screen-insights .insight-card").count(), countBeforeVisits);
 
-    await page.getByRole("button", { name: "Data", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     assert.equal(await page.locator("#weatherSettingsPanel").isVisible(), true);
     assert.equal(await page.locator("#useCurrentLocationBtn").isVisible(), true);
-    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
+    assert.equal(await page.locator("#useCurrentLocationBtn").isVisible(), false, "Persistent Automatic Weather controls must not crowd Today.");
+    await page.locator("#weatherPill").click();
     assert.equal(await page.locator("#weatherEffectiveStatus").isVisible(), true);
     assert.equal(await page.locator("#manageWeatherBtn").isVisible(), true);
-    assert.equal(await page.locator("#useCurrentLocationBtn").isVisible(), false, "Persistent Automatic Weather controls must not crowd Generate.");
+    await page.locator("#closeAdjustBtn").click();
     await page.getByRole("button", { name: "Closet", exact: true }).click();
-    assert((await page.locator(".closet-visual").count()) > 0);
+    assert((await page.locator("#closetList .garment-tile svg").count()) > 0);
     assert.match(await page.locator(".closet-card").first().textContent(), /Top|Bottom|Shoes|Layer|Belt|Socks|Accessory/);
-    await page.getByRole("button", { name: "Insights", exact: true }).click();
+    await openInsights(page);
 
     await page.evaluate(() => {
       document.querySelector("#runCoverageBtn").click();
@@ -268,10 +279,10 @@ async function verifyInsights(browser, baseUrl, options) {
     assert(overflow.html <= 1 && overflow.body <= 1 && overflow.tab <= 1 && overflow.cards <= 1, `${options.width}px Insights overflowed: ${JSON.stringify(overflow)}`);
     assert(overflow.touchTargets.every((target) => target.width >= 44 && target.height >= 44), `Navigation touch target is too small: ${JSON.stringify(overflow.touchTargets)}`);
 
-    await page.locator('[data-screen="insights"]').click();
+    await segment.click();
     await page.keyboard.press("Shift+Tab");
-    assert.equal(await page.evaluate(() => document.activeElement?.dataset?.screen), "history");
-    assert.notEqual(await page.locator('[data-screen="history"]').evaluate((node) => getComputedStyle(node).outlineStyle), "none");
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset?.segment), "history");
+    assert.notEqual(await page.locator('#screen-insights [data-segment="history"]').evaluate((node) => getComputedStyle(node).outlineStyle), "none");
     const persistedAfter = await page.evaluate(() => localStorage.getItem("fitRoulette.v1"));
     const stateAfter = await page.evaluate(() => JSON.stringify(window.__fitRouletteTest.getState()));
     const recoveryAfter = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("fitRoulette.v1.recovery.")).sort());
@@ -282,7 +293,7 @@ async function verifyInsights(browser, baseUrl, options) {
     assert.equal(await page.evaluate(() => window.__insightsLocationRequests), 0);
     assert.equal(externalRequests.filter((url) => /open-meteo|latitude|longitude/i.test(url)).length, 0);
     await page.reload({ waitUntil: "load" });
-    await page.getByRole("button", { name: "Insights", exact: true }).click();
+    await openInsights(page);
     assert.equal(await page.evaluate(() => localStorage.getItem("fitRoulette.v1")), persistedBefore);
     assert.equal(await page.evaluate(() => JSON.stringify(window.__fitRouletteTest.getState())), stateBefore);
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("fitRoulette.v1.recovery.")).sort()), recoveryBefore);
@@ -298,7 +309,7 @@ async function verifyCap(browser, baseUrl) {
   try {
     await page.evaluate((large) => window.__fitRouletteTest.replaceState(large), cappedFixture());
     const before = await page.evaluate(() => JSON.stringify(window.__fitRouletteTest.getState()));
-    await page.getByRole("button", { name: "Insights", exact: true }).click();
+    await openInsights(page);
     const started = Date.now();
     await page.locator("#runCoverageBtn").click();
     await page.locator("#coverageStatus").filter({ hasText: /Analysis capped for performance/ }).waitFor();
@@ -321,7 +332,7 @@ async function verifyOffline(browser, baseUrl) {
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Insights", exact: true }).click();
+    await openInsights(page);
     assert.equal(await page.getByRole("heading", { name: "Closet setup", level: 3, exact: true }).count(), 1);
     assert.deepEqual(issues, []);
     return { offline: true, insightsAvailable: true };
