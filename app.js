@@ -178,8 +178,12 @@
   let trail = [];
   let trailAt = -1;
   let washMode = false;
+  // Safari does not focus a clicked button, so a closed dialog has nowhere to
+  // return focus unless the opener is remembered.
+  let itemDialogInvoker = null;
   let swipeMoved = false;
   let justLogged = false;
+  let loggedAt = -Infinity;
   let manualSelectedItemIds = new Set();
   let manualItemSearch = "";
   let editingHistoryId = null;
@@ -247,9 +251,10 @@
       button.addEventListener("click", () => setActiveScreen(button.dataset.segment));
     });
 
-    $("#quickAddBtn").addEventListener("click", () => {
+    $("#quickAddBtn").addEventListener("click", (event) => {
       setActiveScreen("closet");
       openItemDialog();
+      itemDialogInvoker = event.currentTarget;
     });
 
     $("#closetDensityBtn").addEventListener("click", () => {
@@ -262,8 +267,12 @@
     $("#rerollBtn").addEventListener("click", () => generateAndRender({ mode: "reroll" }));
     $("#previousOutfitBtn").addEventListener("click", showPrevious);
     $("#logBtn").addEventListener("click", logCurrentOutfit);
-    $("#undoLogBtn").addEventListener("click", undoLog);
+    // These take the place of "Wear it", so the second half of a double tap
+    // lands on them. Ignore taps until the change has been seen.
+    const settled = () => performance.now() - loggedAt > 600;
+    $("#undoLogBtn").addEventListener("click", () => { if (settled()) undoLog(); });
     $("#anotherOutfitBtn").addEventListener("click", () => {
+      if (!settled()) return;
       Object.assign(todayState(), { status: "ready", logId: "" });
       generateAndRender({ mode: "generate" });
     });
@@ -295,7 +304,11 @@
     $("#manualLogGenerateBtn").addEventListener("click", (event) => openManualLogDialog({ invoker: event.currentTarget }));
     $("#manualLogHistoryBtn").addEventListener("click", (event) => openManualLogDialog({ invoker: event.currentTarget }));
     $("#manualLogForm").addEventListener("submit", saveManualLog);
-    $("#closeManualLogBtn").addEventListener("click", () => requestHistoryEditorExit("close"));
+    $("#closeManualLogBtn").addEventListener("click", (event) => {
+      // Safari does not focus a clicked button; "Continue Editing" returns here.
+      event.currentTarget?.focus?.({ preventScroll: true });
+      requestHistoryEditorExit("close");
+    });
     $("#manualLogDialog").addEventListener("cancel", (event) => {
       event.preventDefault();
       requestHistoryEditorExit("escape");
@@ -589,7 +602,7 @@
     $("#screenTitle").textContent = SCREEN_TITLES[screenName] || "Fit Roulette";
     $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
     const root = document.documentElement;
-    if (root.dataset) root.dataset.screen = screenName;
+    if (root.dataset) root.dataset.view = screenName;
     $$("[data-segment]").forEach((button) => {
       if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -981,7 +994,7 @@
     $("#loggedActions").hidden = !logged;
     $("#rerollBtn").hidden = !ready || logged;
     $("#previousOutfitBtn").hidden = !ready || logged || trailAt < 1;
-    $("#emptyActions").hidden = ready || logged || !appState.setup?.completed;
+    $("#emptyActions").hidden = ready || logged || !appState.setup?.completed || currentOutfit?.code === "missing";
     $("#outfitWhy").hidden = !ready;
     $("#manualLogGenerateBtn").hidden = !appState.setup?.completed;
     renderBackupReminder();
@@ -2272,6 +2285,8 @@
     duplicateWarningBypassSignature = "";
     itemNameSuggestionState = null;
     updateBeforeUnloadGuard(false);
+    itemDialogInvoker?.focus?.({ preventScroll: true });
+    itemDialogInvoker = null;
     return true;
   }
 
@@ -3435,6 +3450,12 @@
       return;
     }
     performGenerationAndRender({ mode: "generate", silent: true });
+    if (currentOutfit?.code !== "missing") return;
+    // Nothing to wear for the usual occasion. Open on one that works.
+    const ready = OCCASION_ORDER.find((id) => Stylist.pick(stylistRequest(id)).outfits.length);
+    if (!ready) return;
+    $("#occasionSelect").value = ready;
+    performGenerationAndRender({ mode: "generate", silent: true });
   }
 
   // New weather can make the waiting outfit wrong. Replace it only if you have
@@ -3827,6 +3848,7 @@
     trailAt = -1;
     resultState = "logged";
     justLogged = true;
+    loggedAt = performance.now();
     renderAll();
     justLogged = false;
     askToKeepStorage();
@@ -4197,7 +4219,9 @@
   }
 
   function continuePendingHistoryExit() {
-    const invoker = pendingHistoryExit?.invoker || $("#manualLogDialogTitle");
+    const asked = pendingHistoryExit?.invoker;
+    // Safari leaves focus on the page itself after a click.
+    const invoker = asked && asked !== document.body ? asked : $("#closeManualLogBtn");
     pendingHistoryExit = null;
     closeDialog($("#historyExitDialog"));
     updateBeforeUnloadGuard();
@@ -5075,8 +5099,11 @@
       runClosetEvaluation,
       readOnlyAnalysis,
       setContextSession(value) {
+        // Same steps as changing a control in the weather sheet.
         contextSession = { ...contextSession, ...(value || {}) };
+        handleGenerationContextChange();
         renderWeatherControls();
+        repickQuietly();
       },
       setCurrentOutfit(outfit) {
         currentOutfit = outfit;

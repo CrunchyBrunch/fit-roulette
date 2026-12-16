@@ -288,7 +288,7 @@ async function verifyWidth(browser, baseUrl, width, colorScheme) {
     const interaction = await exerciseSegmentedControl(page);
     await closeEditor(page);
 
-    await page.locator('[data-screen="closet"]').click();
+    await page.locator('.tab-button[data-screen="closet"]').click();
     await page.locator("#quickAddBtn").click();
     await openStressDetails(page);
     results.push(await measure(page, "add-item", width));
@@ -299,6 +299,8 @@ async function verifyWidth(browser, baseUrl, width, colorScheme) {
     results.push(await measure(page, "edit-item", width));
     await closeEditor(page);
 
+    // v2.0 keeps Add Similar in the detailed list; the grid opens the editor.
+    await page.locator("#closetDensityBtn").click();
     await page.locator('[data-item-id="layout_source"] [data-action="add-similar"]').click();
     await openStressDetails(page);
     results.push(await measure(page, "add-similar", width));

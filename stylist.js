@@ -11,7 +11,7 @@
   // outfit wins. The same inputs always give the same answer.
 
   const OCCASIONS = {
-    work: { target: 4, belt: true }, friday: { target: 3, belt: true }, casual: { target: 2, belt: false },
+    work: { target: 4, belt: true }, friday: { target: 3, belt: true }, casual: { target: 2, belt: true },
     date: { target: 3, belt: true, accessory: true }, athletic: { target: 1, belt: false }, gym: { target: 1, belt: false }
   };
   const MAX_EXACT = 420000;
@@ -190,7 +190,8 @@
     };
   }
 
-  function historyIndex(history, now) {
+  // Repeats are judged by the main pieces. New socks do not make a new outfit.
+  function historyIndex(history, now, minor = new Set()) {
     const today = localDay(now);
     const itemDays = new Map();
     const pairDays = new Map();
@@ -205,7 +206,7 @@
         note(itemDays, id, days);
         for (let other = at + 1; other < ids.length; other += 1) note(pairDays, pairKey(id, ids[other]), days);
       });
-      note(outfitDays, ids.slice().sort().join("|"), days);
+      note(outfitDays, ids.filter((id) => !minor.has(id)).sort().join("|"), days);
     });
     return { itemDays, pairDays, outfitDays };
   }
@@ -225,7 +226,8 @@
   }
 
   function buildContext(request, now) {
-    const index = historyIndex(request.history, now);
+    const minor = new Set((request.wardrobe || []).filter((item) => ["belt", "socks", "accessory"].includes(item.category)).map((item) => String(item.id)));
+    const index = historyIndex(request.history, now, minor);
     // Closets from older versions may know a last-worn date but have no log.
     (request.wardrobe || []).forEach((item) => {
       const day = item.lastWorn && !index.itemDays.has(String(item.id)) ? localDay(item.lastWorn) : null;
@@ -273,10 +275,15 @@
     const mustShell = Boolean(lockedRole?.shell);
 
     const notices = [];
+    // A bottom that needs a belt is out when no belt can go with it. Shoes that
+    // need socks drop back when there are none, so bare options come first.
+    const wearableWith = (category, item) => usable.some((other) => other.category === category && !unfit(other, rule) && !neverPair(item, other, context));
+    const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item);
+    const sockless = (item) => item.category === "shoes" && item.subtype !== "sandals" && !wearableWith("socks", item);
     const choices = (kind, required) => {
       if (locked && ((kind === "mid" && mustMid) || (kind === "shell" && mustShell)
         || (!["mid", "shell"].includes(kind) && fillsSlot(locked, kind)))) return [locked];
-      const pool = usable.filter((item) => fillsSlot(item, kind));
+      const pool = usable.filter((item) => fillsSlot(item, kind) && !beltless(item));
       const fit = pool.filter((item) => !unfit(item, rule));
       if (fit.length || !required) return fit;
       // Say so when nothing in this slot suits the day. Never hide it.
@@ -286,8 +293,10 @@
     const tops = choices("top", true);
     const bottoms = choices("bottom", true);
     const shoes = choices("shoes", true);
-    const mids = choices("mid", false);
-    const shells = choices("shell", false);
+    // With no weather to go on, adding layers would be a guess.
+    const layering = rule.known || rule.wet;
+    const mids = layering || mustMid ? choices("mid", false) : [];
+    const shells = layering || mustShell ? choices("shell", false) : [];
     const missing = [["top", tops], ["bottom", bottoms], ["shoes", shoes]].filter(([, list]) => !list.length).map(([slot]) => slot);
     if (missing.length) return failure("missing", { missing });
 
@@ -304,7 +313,7 @@
     const add = (item, kind) => {
       all.push({
         item, kind, clo: Garments.cloOf(item),
-        solo: soloStyle(item, kind, rule, context, occasion) + (taste ? tasteOf([item], taste, occasion) : 0)
+        solo: soloStyle(item, kind, rule, context, occasion) - (sockless(item) ? 60 : 0) + (taste ? tasteOf([item], taste, occasion) : 0)
       });
       return all.length - 1;
     };
@@ -387,7 +396,7 @@
       const coreSignature = signatureOf(core);
       if (context.banned.has(signature) || context.banned.has(coreSignature) || used.has(signature)) return null;
       used.add(signature);
-      const worn = context.outfitDays.get(signature);
+      const worn = context.outfitDays.get(coreSignature);
       const shellId = itemAt(entry.shell)?.id || "";
       return {
         ...finished, signature, coreSignature, topId: itemAt(entry.t).id, midId: itemAt(entry.mid)?.id || "", shellId,
@@ -423,9 +432,10 @@
     const items = [...core];
     const result = { items, beltId: "", sockId: "", accessoryId: "", missing: [] };
     const clear = (item) => items.every((other) => !neverPair(item, other, context));
+    const liked = (item) => items.filter((other) => context.relations.get(pairKey(item.id, other.id)) === "prefer").length * 14;
     const best = (category, score, test = () => true) => usable
       .filter((item) => item.category === category && test(item) && !unfit(item, rule) && clear(item))
-      .map((item) => ({ item, score: score(item) - restCost(item, context) + (PREFERENCE[item.preference] || 0) * 0.4 }))
+      .map((item) => ({ item, score: score(item) + liked(item) - restCost(item, context) + (PREFERENCE[item.preference] || 0) * 0.4 }))
       .sort((a, b) => b.score - a.score || (String(a.item.id) < String(b.item.id) ? -1 : 1))[0];
     const take = (item, field) => { items.push(item); result[field] = item.id; };
     const lockedIn = (category) => locked?.category === category;
@@ -436,7 +446,7 @@
     } else if (bottom.beltMode !== "none") {
       const belt = best("belt", (item) => beltMatch(item, shoes));
       if (belt && (bottom.beltMode === "required" || (occasion.belt && belt.score > 0))) take(belt.item, "beltId");
-      else if (!belt && bottom.beltMode === "required") result.missing.push("belt");
+      else if (bottom.beltMode === "required") return null;
     }
 
     if (lockedIn("socks")) {
