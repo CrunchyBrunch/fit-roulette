@@ -41,17 +41,19 @@ function live(closet, seed, strength, days, taste = null) {
       if (!outfit) break;
       const at = new Date(now + turn * 60000).toISOString();
       const items = outfit.items.map((item) => item.id);
-      Signals.record(state, { at, type: "shown", occasion, items });
+      // The app records what the standard picker thought at that moment.
+      const score = Stylist.evaluate({ ...request, taste: null }, outfit.items)?.score;
+      Signals.record(state, { at, type: "shown", occasion, items, score });
       const opinion = who.opinion(outfit.items);
       const wears = turn === 5 || who.next() < (strength ? 1 / (1 + Math.exp(-(opinion + 0.2))) : 0.5);
       if (wears) {
-        Signals.record(state, { at, type: "wear", occasion, items });
+        Signals.record(state, { at, type: "wear", occasion, items, score });
         history.push({ id: `l${index}`, date: at, occasion, itemIds: items, source: "generated" });
         delight += opinion;
         if (!turn) firstPicks += 1;
         break;
       }
-      Signals.record(state, { at, type: who.next() < 0.5 ? "another" : "reject", reason: "dislike", occasion, items });
+      Signals.record(state, { at, type: who.next() < 0.5 ? "another" : "reject", reason: "dislike", occasion, items, score });
       seen.push(outfit);
     }
   }

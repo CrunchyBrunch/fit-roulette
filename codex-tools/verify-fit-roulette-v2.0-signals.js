@@ -29,6 +29,11 @@ const memory = (initial = {}) => {
   assert.deepEqual(Signals.load(broken), Signals.fresh());
   assert.equal(broken.getItem(Signals.UNREADABLE_KEY), "{ not json", "A damaged record is kept aside.");
 
+  const cut = { getItem: () => null, setItem: () => { throw new Error("full"); } };
+  const held = state.events.length;
+  Signals.save(cut, state);
+  assert.equal(state.events.length, held, "A failed save must not drop events from memory.");
+
   let room = 1;
   const full = { getItem: () => null, setItem: () => { if (room-- <= 0) return; throw new Error("full"); } };
   const before = state.events.length;
@@ -88,18 +93,20 @@ const memory = (initial = {}) => {
   add({ type: "reject", reason: "too_warm", items: outfit("t1") });
   add({ type: "wash", out: "t1", items: outfit("t1") });
   add({ type: "reject", reason: "dislike", items: outfit("t1") });
-  add({ type: "swap", out: "t2", in: "t3", items: outfit("t3"), offered: ["t1", "t3"] });
+  add({ type: "swap", out: "t2", in: "t3", items: outfit("t3"), offered: ["t1", "t3"], offeredScores: [4, 9] });
   add({ type: "wear", items: outfit("t3") });
   const history = [{ id: "g", source: "generated", date: new Date(now).toISOString(), itemIds: outfit("t1") }, { id: "m", source: "manual", date: new Date(now - DAY).toISOString(), occasion: "casual", itemIds: outfit("t2") }];
   const found = Signals.choices(state, { wardrobe, history }, { alternatives: () => [[wardrobe[0], wardrobe[3], wardrobe[4]]] });
   assert.deepEqual(found.map((choice) => [choice.kind, choice.yes]), [["log", undefined], ["verdict", false], ["swap", undefined], ["verdict", true]], "Laundry, weather and old generated logs say nothing about taste.");
   assert.equal(found[2].options.length, 2, "A swap compares the choice with the other offers only.");
+  assert.deepEqual(found[2].scores, [9, 4], "The standard picker is judged on the scores it really gave.");
 }
 
 // --- warmth learns slowly ------------------------------------------------------
 {
-  const tapped = (reasons) => Signals.learnWarmth({ events: reasons.map((reason) => ({ type: "reject", reason })) });
+  const tapped = (reasons, step = DAY) => Signals.learnWarmth({ events: reasons.map((reason, at) => ({ type: "reject", reason, at: new Date(now + at * step).toISOString() })) });
   assert.equal(tapped(["too_warm", "too_warm"]).active, false);
+  assert.equal(tapped(Array(8).fill("too_cold"), 1000).active, false, "One cold morning is one vote, however many taps.");
   const warm = tapped(Array(6).fill("too_warm"));
   assert(warm.active && warm.shift < 0 && warm.shift >= -0.2);
   assert.equal(tapped(["too_warm", "too_cold", "too_warm", "too_cold", "too_warm", "too_cold"]).active, false, "Mixed taps mean the picker is about right.");

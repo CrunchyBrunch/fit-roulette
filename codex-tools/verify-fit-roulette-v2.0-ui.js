@@ -205,6 +205,15 @@ async function weatherFlow(browser, url) {
   assert.deepEqual(offline.issues, []);
   await offline.context().close();
 
+  // Rain, and every work shoe hates rain: it says so, also after a restart.
+  const rainy = closet(now, forecast(now, 10, { wetFrom: 12 }));
+  rainy.settings.defaultOccasion = "work";
+  const stuck = await open(browser, url, { state: rainy, now });
+  assert.match(await stuck.locator("#outfitWhy").innerText(), /every pair for Work \/ Office is marked no-rain/);
+  await stuck.reload({ waitUntil: "load" });
+  assert.match(await stuck.locator("#outfitWhy").innerText(), /marked no-rain/, "The reason survives a restart.");
+  await stuck.context().close();
+
   // With no weather at all it says so, and dresses for a mild day.
   const none = await open(browser, url, { state: closet(now, null), now });
   assert.match(await none.locator("#outfitWhy").innerText(), /No weather yet/);
@@ -254,9 +263,16 @@ async function backupFlow(browser, url) {
   // If storage is full, "Wear it" fails cleanly and says so.
   const full = await open(browser, url, { state: closet(now, forecast(now, 8)), now });
   await full.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key === "fitRoulette.v1") throw new Error("Synthetic full disk"); return set.call(this, key, value); }; });
+  const inMemory = () => full.evaluate(() => JSON.stringify(window.__fitRouletteTest.getState()));
+  const unchanged = await inMemory();
   await full.locator("#logBtn").click();
   assert.equal(await logs(full), 0, "A failed save never pretends to have logged.");
   assert.equal(await full.locator("#logBtn").isVisible(), true);
+  await full.evaluate(() => { window.confirm = () => true; const api = window.__fitRouletteTest; api.banOutfit(api.getCurrentOutfit()); });
+  assert.equal(await full.locator("#feedbackDialog").evaluate((node) => node.open), false);
+  await full.locator('.tab-button[data-screen="settings"]').click();
+  await full.locator("#resetDemoBtn").click();
+  assert.equal(await inMemory(), unchanged, "Nothing that failed to save may stay on screen.");
   await full.context().close();
 }
 

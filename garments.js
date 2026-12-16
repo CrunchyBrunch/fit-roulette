@@ -59,7 +59,7 @@
   function canonicalColor(name) {
     const token = String(name || "").trim().toLowerCase().replace(/\s+/g, " ").replace(/grey/g, "gray");
     if (!token) return "";
-    if (COLOR_HEX[token]) return token;
+    if (Object.hasOwn(COLOR_HEX, token)) return token;
     if (/^dark (blue|jean|denim)/.test(token)) return "navy";
     if (/^(pale|baby|sky) blue/.test(token)) return "light blue";
     const alias = COLOR_WORDS.find(([word]) => token.includes(word));

@@ -740,6 +740,17 @@
     }
   }
 
+  // Change the closet and save it, or change nothing. A full disk must never
+  // leave the screen showing something that was not kept.
+  function commitCloset(change) {
+    const before = JSON.stringify(appState);
+    change();
+    if (saveState()) return true;
+    appState = JSON.parse(before);
+    invalidateGenerationIndexes();
+    return false;
+  }
+
   function createDefaultState() {
     return SmartCloset.createFreshState();
   }
@@ -928,10 +939,12 @@
 
   function chooseSetup(choice) {
     if (storageWriteLocked) return;
-    if (choice === "sample") appState.wardrobe = sampleWardrobe();
-    appState.setup = { completed: true, choice };
+    const saved = commitCloset(() => {
+      if (choice === "sample") appState.wardrobe = sampleWardrobe();
+      appState.setup = { completed: true, choice };
+    });
+    if (!saved) return;
     invalidateGenerationState();
-    saveState();
     renderAll();
     if (choice === "quick_add") openItemDialog();
   }
@@ -1095,6 +1108,10 @@
     if (outfit.changeNote) lines.push(outfit.changeNote);
     const rainFrom = day && day.wetFromHour !== null && day.wetFromHour > new Date(weatherNow()).getHours() + 1 ? ` from ${hourLabel(day.wetFromHour)}` : "";
     (outfit.notices || []).forEach((notice) => {
+      if (notice.chosen) {
+        lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, and ${notice.chosen} is marked no-rain.` : `It's cold for ${notice.chosen}.`);
+        return;
+      }
       const slot = { shoes: "pair", bottom: "pair of bottoms", top: "top" }[notice.slot];
       lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} for ${label} is marked no-rain.` : `Every ${slot} for ${label} is a warm-weather one.`);
     });
@@ -1209,7 +1226,15 @@
     if (trailAt < 1 || resultState !== "outfit") return;
     trailAt -= 1;
     const outfit = trail[trailAt];
-    if (!outfit.items.every((item) => isAvailable(findItem(item.id)))) { trail.splice(trailAt, 1); renderResult(); showToast("Part of that outfit is no longer available."); return; }
+    const request = stylistRequest(outfit.occasion, outfit.buildAroundId || "");
+    // It may have been banned, washed or rained on since.
+    if (!outfit.items.every((item) => isAvailable(findItem(item.id))) || !Stylist.evaluate(request, outfit.items, "")) {
+      trail.splice(trailAt, 1);
+      renderResult();
+      showToast("That outfit is no longer an option.");
+      return;
+    }
+    outfit.notices = noticesFor(request, outfit.items);
     todayState().touched = true;
     outfit.changedItemIds = [];
     showOutfit(outfit, { direction: "back", record: false });
@@ -3326,16 +3351,21 @@
 
   function applySwapChoice(previousItemId, choice) {
     const previous = currentOutfit;
-    const offered = validSwapChoices(previous.items.find((item) => item.id === previousItemId)).slice(0, 12).map((entry) => entry.replacementId);
+    const seen = validSwapChoices(previous.items.find((item) => item.id === previousItemId));
+    const listed = seen.slice(0, 12);
+    if (!listed.some((entry) => entry.replacementId === choice.replacementId)) listed[listed.length - 1] = choice;
+    const offered = listed.map((entry) => entry.replacementId);
+    const offeredScores = listed.map((entry) => standardScore(entry.items, previous.occasion));
     const unlocked = previous.buildAroundId === previousItemId;
-    const next = dressUp(choice, previous.occasion, unlocked ? choice.replacementId : previous.buildAroundId);
+    const lockedId = unlocked ? choice.replacementId : previous.buildAroundId;
+    const next = dressUp({ ...choice, notices: noticesFor(stylistRequest(previous.occasion, lockedId), choice.items) }, previous.occasion, lockedId);
     Object.assign(next, {
       changeNote: describeDependentChanges(previous.items, choice.items), automaticLayerRemoved: previous.automaticLayerRemoved,
       optionalBeltRemoved: previous.optionalBeltRemoved && !choice.items.some((item) => item.category === "belt")
     });
     if (unlocked) renderBuildAroundOptions({ selectedItemId: choice.replacementId });
     todayState().touched = true;
-    Signals.record(signals, { type: "swap", out: previousItemId, in: choice.replacementId, offered, ...signalFor(next) });
+    Signals.record(signals, { type: "swap", out: previousItemId, in: choice.replacementId, offered, offeredScores, ...signalFor(next) });
     closeSwapDialog({ restoreFocus: false });
     showOutfit(next, { direction: "swap", previous, record: false });
     rerollSession.seen.add(next.signature);
@@ -3371,10 +3401,12 @@
     const confirmed = window.confirm(`Permanently delete "${item.name}"? Outfit history keeps saved snapshots.`);
     if (!confirmed) return;
 
-    appState.wardrobe = appState.wardrobe.filter((existing) => existing.id !== editingItemId);
-    appState.pairRelationships = appState.pairRelationships.filter((record) => !record.itemIds.includes(editingItemId));
+    const saved = commitCloset(() => {
+      appState.wardrobe = appState.wardrobe.filter((existing) => existing.id !== editingItemId);
+      appState.pairRelationships = appState.pairRelationships.filter((record) => !record.itemIds.includes(editingItemId));
+    });
+    if (!saved) return;
     invalidateGenerationState();
-    saveState();
     closeItemDialog({ force: true });
     renderAll();
     showToast("Item permanently deleted.");
@@ -3464,11 +3496,20 @@
       today.status = "ready";
       today.logId = "";
     }
+    // If the log was saved but the picker's record was not, do not offer to
+    // log the same outfit twice.
+    const unnoticed = today.items.length ? appState.history.find((entry) => entry.source === "generated" && dateOnly(entry.date) === today.date && comboKey(entry.itemIds) === comboKey(today.items)) : null;
+    if (unnoticed) {
+      Object.assign(today, { status: "worn", logId: unnoticed.id });
+      prepareToday();
+      return;
+    }
     if ([...$("#occasionSelect").options].some((option) => option.value === today.occasion)) $("#occasionSelect").value = today.occasion;
     const saved = today.items.map(findItem);
-    const restored = saved.length && saved.every((item) => item && isAvailable(item))
-      ? Stylist.evaluate(stylistRequest(today.occasion, today.lockedId), saved, "") : null;
+    const request = stylistRequest(today.occasion, today.lockedId);
+    const restored = saved.length && saved.every((item) => item && isAvailable(item)) ? Stylist.evaluate(request, saved, "") : null;
     if (restored) {
+      restored.notices = noticesFor(request, saved);
       if (today.lockedId) renderBuildAroundOptions({ selectedItemId: today.lockedId });
       showOutfit(dressUp(restored, today.occasion, today.lockedId), { silent: true });
       return;
@@ -3482,20 +3523,40 @@
     performGenerationAndRender({ mode: "generate", silent: true });
   }
 
+  // Why a piece that does not suit the day is on screen: either that slot has
+  // nothing better, or you chose it yourself. Worked out from the outfit, so
+  // the reason survives swaps, restarts and new weather.
+  function noticesFor(request, items) {
+    const rule = Stylist.rules(request.day, request.occasion);
+    const wrong = items.map((item) => ({ item, code: Stylist.unfit(item, rule) })).filter((entry) => entry.code);
+    if (!wrong.length) return [];
+    const forced = Stylist.pick({ ...request, lockedId: "" }).notices.map((notice) => notice.slot);
+    return wrong.map(({ item, code }) => ({ code, slot: item.category, ...(forced.includes(item.category) ? {} : { chosen: item.name }) }));
+  }
+
   // New weather can make the waiting outfit wrong. Replace it only if you have
   // not touched it, and only when the new one is clearly better.
   function refreshReadyOutfit() {
     const today = todayState();
-    if (resultState !== "outfit" || !currentOutfit || currentOutfit.error || today.touched) { renderResult(); return; }
+    if (resultState !== "outfit" || !currentOutfit || currentOutfit.error) { renderResult(); return; }
     const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId || "");
+    if (today.touched) {
+      // Your choice stays. The reasons beside it catch up with the weather.
+      const { day, context } = dressUp(currentOutfit, currentOutfit.occasion, currentOutfit.buildAroundId || "");
+      Object.assign(currentOutfit, { day, context, notices: noticesFor(request, currentOutfit.items) });
+      renderResult();
+      return;
+    }
     const now = Stylist.evaluate(request, currentOutfit.items, "");
-    const best = Stylist.pick(request).outfits[0];
-    const unfit = currentOutfit.items.some((item) => Stylist.unfit(item, Stylist.rules(request.day, request.occasion)));
+    const { outfits: [best], notices } = Stylist.pick(request);
+    // A piece with no better option stays; its notice explains why.
+    const excused = new Set(notices.map((notice) => notice.slot));
+    const unfit = currentOutfit.items.some((item) => Stylist.unfit(item, Stylist.rules(request.day, request.occasion)) && !excused.has(item.category));
     if (best && (!now || unfit || best.score - now.score > 10)) {
       rerollSession = createRerollSession();
-      showOutfit(dressUp(best, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note: "Updated for the latest forecast." });
+      showOutfit(dressUp({ ...best, notices }, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note: "Updated for the latest forecast." });
     } else if (now) {
-      currentOutfit = dressUp(now, currentOutfit.occasion, currentOutfit.buildAroundId || "");
+      currentOutfit = dressUp({ ...now, notices: noticesFor(request, now.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || "");
       renderResult();
     }
   }
@@ -3607,9 +3668,16 @@
     renderResult({ direction: silent ? "first" : (direction || "swap") });
   }
 
+  // What the standard picker thinks of an outfit right now, before any taste.
+  function standardScore(items, occasionId) {
+    return Stylist.evaluate({ ...stylistRequest(occasionId), taste: null, bannedCombos: [] }, items, "")?.score ?? null;
+  }
+
   function signalFor(outfit) {
     const day = outfit.day;
+    const score = standardScore(outfit.items, outfit.occasion);
     return {
+      ...(score === null ? {} : { score }),
       occasion: outfit.occasion, items: outfit.items.map((item) => item.id), clo: outfit.clo,
       ...(day && Number.isFinite(day.coldC) ? { coldC: day.coldC, warmC: day.warmC } : {}), ...(day?.wet ? { wet: true } : {})
     };
@@ -3650,7 +3718,7 @@
     }
     rerollSession.seen.add(choice.signature);
     rerollSession.seenOutfits.push(choice);
-    return dressUp({ ...choice, items: [...choice.items], notices: result.notices }, occasionId, buildAroundId);
+    return dressUp({ ...choice, items: [...choice.items], notices: noticesFor(stylistRequest(occasionId, buildAroundId), choice.items) }, occasionId, buildAroundId);
   }
 
   function noOutfitMessage(result, occasionId) {
@@ -3750,7 +3818,9 @@
     rerollSession = createRerollSession();
     renderBuildAroundOptions();
     if (alternatives.length) {
-      showOutfit({ ...dressUp(alternatives[0], outfit.occasion, outfit.buildAroundId === itemId ? "" : outfit.buildAroundId) }, { previous: outfit, direction: "swap" });
+      const lockedId = outfit.buildAroundId === itemId ? "" : outfit.buildAroundId;
+      const notices = noticesFor(stylistRequest(outfit.occasion, lockedId), alternatives[0].items);
+      showOutfit(dressUp({ ...alternatives[0], notices }, outfit.occasion, lockedId), { previous: outfit, direction: "swap" });
     } else if (outfit && resultState === "outfit") {
       performGenerationAndRender({ mode: "generate", keepShifts: true });
     }
@@ -3793,7 +3863,7 @@
     const items = previous.items.filter((entry) => entry.id !== itemId);
     const result = Stylist.evaluate(stylistRequest(previous.occasion, previous.buildAroundId), items, "");
     if (!result) return false;
-    const next = dressUp(result, previous.occasion, previous.buildAroundId);
+    const next = dressUp({ ...result, notices: noticesFor(stylistRequest(previous.occasion, previous.buildAroundId), items) }, previous.occasion, previous.buildAroundId);
     Object.assign(next, {
       automaticLayerSuggested: previous.automaticLayerSuggested, automaticLayerRemoved: isLayer || previous.automaticLayerRemoved,
       optionalBeltRemoved: item.category === "belt" || previous.optionalBeltRemoved
@@ -3802,8 +3872,7 @@
     Signals.record(signals, { type: "remove", out: itemId, ...signalFor(next) });
     if (isLayer) rerollSession.maxLayers = Number(Boolean(next.midId)) + Number(Boolean(next.shellId));
     showOutfit(next, { direction: "swap", previous, record: false });
-    todayState().items = items.map((entry) => entry.id);
-    saveSignals();
+    if (trailAt >= 0) trail[trailAt] = next;
     showToast(`${item.name} left out.`);
     return true;
   }
@@ -3912,11 +3981,10 @@
     let bannedCombo = appState.bannedCombos.find((combo) => comboKey(combo.itemIds) === key);
     if (!bannedCombo) {
       bannedCombo = { id: uid("ban"), itemIds: mainIds, createdAt: new Date().toISOString() };
-      appState.bannedCombos.push(bannedCombo);
-      invalidateGenerationIndexes();
+      if (!commitCloset(() => appState.bannedCombos.push(bannedCombo))) return;
+      rerollSession = createRerollSession();
     }
     pendingBanFeedback = { bannedComboId: bannedCombo.id, itemIds, occasion: outfit.occasion };
-    saveState();
     renderSettings();
     openFeedbackDialog();
   }
@@ -4312,27 +4380,25 @@
     }
 
     const pairItemIds = feedbackPairForReason(reason, pendingBanFeedback.itemIds);
-    appState.feedback.push(normalizeFeedbackRecord({
-      id: uid("feedback"),
-      bannedComboId: pendingBanFeedback.bannedComboId,
-      reason,
-      itemIds: pendingBanFeedback.itemIds,
-      pairItemIds,
-      note: reason === "other" ? $("#feedbackOther").value.trim() : "",
-      createdAt: new Date().toISOString()
-    }));
-
-    if (pairItemIds.length === 2 && ["colors", "top_pants", "shoes", "belt_shoes"].includes(reason)) {
-      const pair = pairItemIds.map(findItem).filter(Boolean);
-      if (pair.length === 2 && window.confirm(`Also mark "${pair[0].name}" and "${pair[1].name}" as incompatible?`)) {
-        const itemIds = SmartCloset.canonicalPair(pair[0].id, pair[1].id);
-        appState.pairRelationships = appState.pairRelationships.filter((record) => record.itemIds.join("|") !== itemIds.join("|"));
-        appState.pairRelationships.push({ id: uid("pair"), type: "never", itemIds, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-        rerollSession = createRerollSession();
-      }
-    }
-
-    saveState();
+    const pair = ["colors", "top_pants", "shoes", "belt_shoes"].includes(reason) ? pairItemIds.map(findItem).filter(Boolean) : [];
+    const separate = pair.length === 2 && window.confirm(`Also mark "${pair[0].name}" and "${pair[1].name}" as incompatible?`);
+    const saved = commitCloset(() => {
+      appState.feedback.push(normalizeFeedbackRecord({
+        id: uid("feedback"),
+        bannedComboId: pendingBanFeedback.bannedComboId,
+        reason,
+        itemIds: pendingBanFeedback.itemIds,
+        pairItemIds,
+        note: reason === "other" ? $("#feedbackOther").value.trim() : "",
+        createdAt: new Date().toISOString()
+      }));
+      if (!separate) return;
+      const itemIds = SmartCloset.canonicalPair(pair[0].id, pair[1].id);
+      appState.pairRelationships = appState.pairRelationships.filter((record) => record.itemIds.join("|") !== itemIds.join("|"));
+      appState.pairRelationships.push({ id: uid("pair"), type: "never", itemIds, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    });
+    if (!saved) return;
+    rerollSession = createRerollSession();
     finishBanFeedback();
   }
 
@@ -4362,9 +4428,8 @@
     const confirmed = window.confirm("Delete this outfit log?");
     if (!confirmed) return;
 
-    appState.history = appState.history.filter((entry) => entry.id !== logId);
+    if (!commitCloset(() => { appState.history = appState.history.filter((entry) => entry.id !== logId); })) return;
     invalidateGenerationState();
-    saveState();
     renderAll();
     showToast("Log deleted.");
   }
@@ -4563,10 +4628,13 @@
   function resetDemoData() {
     const confirmed = window.confirm("Replace this closet, history, pair preferences, and banned outfits with the generalized sample closet? This cannot be undone from inside the app.");
     if (!confirmed) return;
-    appState = createDefaultState();
+    const saved = commitCloset(() => {
+      appState = createDefaultState();
+      appState.wardrobe = sampleWardrobe();
+      appState.setup = { completed: true, choice: "sample" };
+    });
+    if (!saved) return;
     invalidateGenerationIndexes();
-    appState.wardrobe = sampleWardrobe();
-    appState.setup = { completed: true, choice: "sample" };
     signals = Signals.fresh();
     saveSignals();
     trail = [];
@@ -4577,7 +4645,6 @@
     rerollSession = createRerollSession();
     contextSession = createContextSession();
     weatherSessionFetchedAt = "";
-    saveState();
     initializeGenerateOccasion();
     renderAll();
     showToast("Demo data reset.");
@@ -4590,9 +4657,9 @@
     }
     const confirmed = window.confirm("Clear all banned combos?");
     if (!confirmed) return;
-    appState.bannedCombos = [];
+    if (!commitCloset(() => { appState.bannedCombos = []; })) return;
     invalidateGenerationIndexes();
-    saveState();
+    rerollSession = createRerollSession();
     renderAll();
     showToast("Banned combos cleared.");
   }
@@ -5072,6 +5139,7 @@
       getDay: currentDay,
       whyLines,
       rejectOutfit,
+      banOutfit,
       sendToWash,
       markClean,
       removePiece,
