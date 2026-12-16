@@ -1,5 +1,14 @@
 # Changelog
 
+## Fit Roulette v1.6.5 &mdash; Generation Scoring Cache
+
+- Reuse deterministic outfit scores and recency ages within synchronous candidate-pool construction. Discard caches when construction finishes, including failures.
+- Preserve score arithmetic, candidate order/caps and each randomized comparison's original draw. Context and local-day changes use separate cache entries or clear cached ages.
+- Add seeded exact-baseline differential verification of scoring, candidate pools, chosen outfits, random draws, context transitions and synthetic primary/recovery storage.
+- Keep cooperative scheduling separate: this release reduces repeated work but does not make candidate construction asynchronous.
+
+App/cache `1.6.5`; schema `5`, storage/recovery keys, import/export, matching rules, weather and logged-history contracts remain unchanged. Windows WebKit focus restoration and physical iPhone/PWA acceptance remain open limitations.
+
 ## Fit Roulette v1.6.4 &mdash; Mobile Generate Repair
 
 - Corrected generated garment rows to allocate separate tile, flexible text and single-action columns. Layer/Belt dual actions share an explicit full-width action row.

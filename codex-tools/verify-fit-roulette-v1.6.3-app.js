@@ -15,8 +15,23 @@ const functionSource = (code, name) => {
 };
 for (const name of ["performGenerationAndRender", "pickOutfit", "scoreOutfit", "isCompatibleOutfit", "ensureAutomaticWeather", "addHistoryRecord"]) {
   // The async weather function is separately guaranteed by the unchanged
-  // resolver region below; all selection/scoring functions remain exact.
+  // resolver region below; retained selection rules and arithmetic stay exact.
   if (name === "ensureAutomaticWeather") continue;
+  if (name === "scoreOutfit") {
+    // v1.6.5 wraps the retained arithmetic with generation-local memoization.
+    // Keep the historical arithmetic assertion exact after the helper renames;
+    // the seeded differential verifier separately covers wrapper/RNG behavior.
+    const calculation = functionSource(read("app.js"), "calculateOutfitScore")
+      .replace("function calculateOutfitScore(", "function scoreOutfit(")
+      .replaceAll("scoringSemanticCompatibility(", "SmartCloset.semanticCompatibility(")
+      .replaceAll("scoringDaysSince(", "daysSince(");
+    assert.equal(calculation, functionSource(original("app.js"), name), "Released scoring arithmetic changed.");
+    continue;
+  }
+  if (name === "isCompatibleOutfit") {
+    assert.equal(functionSource(read("app.js"), name).replaceAll("scoringSemanticCompatibility(", "SmartCloset.semanticCompatibility("), functionSource(original("app.js"), name), "Released compatibility rules changed.");
+    continue;
+  }
   assert.equal(functionSource(read("app.js"), name), functionSource(original("app.js"), name), `${name} changed outside scope.`);
 }
 const region = (code) => code.slice(code.indexOf('  async function ensureAutomaticWeather('), code.indexOf('  function disableAutomaticWeather('));
