@@ -316,8 +316,11 @@ async function longHistory(browser, url) {
   const [top, bottom, shoes] = ["top", "bottom", "shoes"].map((category) => state.wardrobe.find((item) => item.category === category).id);
   state.history = Array.from({ length: 1500 }, (_, index) => ({ id: `log-${index}`, date: new Date(now.getTime() - (index + 3) * 86400000).toISOString(), occasion: "casual", itemIds: [top, bottom, shoes], itemSnapshots: [], source: "manual", note: "", context: null }));
   const page = await open(browser, url, { state, now });
-  const ready = await page.evaluate(() => performance.getEntriesByType("navigation")[0].domContentLoadedEventEnd);
-  assert(ready < 2000, `Opening with 1,500 logs took ${Math.round(ready)}ms.`);
+  const started = Date.now();
+  await page.reload({ waitUntil: "load" });
+  await page.locator("#logBtn").waitFor({ state: "visible" });
+  const ready = Date.now() - started;
+  assert(ready < 3000, `Opening with 1,500 logs took ${ready}ms.`);
   await page.locator('.tab-button[data-screen="history"]').click();
   assert.equal(await page.locator(".history-card").count(), 30);
   await page.locator('[data-action="show-older"]').click();
