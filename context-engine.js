@@ -17,12 +17,20 @@
     "wind_speed_10m",
     "is_day"
   ];
+  const HOURLY_FIELDS = ["apparent_temperature", "precipitation_probability", "precipitation", "snowfall", "wind_speed_10m"];
   const CONDITIONS = ["unknown", "clear", "cloudy", "rain", "snow", "wind"];
   const UNITS = ["f", "c"];
   const ADJUSTMENTS = ["same", "warmer", "colder"];
   const EXPOSURES = ["outdoors", "indoors"];
   const FRESH_MAX_MS = 60 * 60 * 1000;
   const STALE_MAX_MS = 6 * 60 * 60 * 1000;
+  // A forecast describes hours that have not happened yet, so it stays useful
+  // longer than a reading of current conditions.
+  const FORECAST_MAX_MS = 12 * 60 * 60 * 1000;
+  const FORECAST_HOURS = 48;
+  const DAY_START_HOUR = 7;
+  const DAY_END_HOUR = 21;
+  const WET_PROBABILITY = 40;
   const AUTO_REFRESH_MIN_MS = 15 * 60 * 1000;
   const FAILURE_BACKOFF_MS = 30 * 1000;
   const REQUEST_TIMEOUT_MS = 10000;
@@ -92,6 +100,7 @@
     const fetchedAt = new Date(options?.fetchedAt || Date.now()).toISOString();
     let condition = mapWeatherCode(weatherCode);
     if (["unknown", "clear", "cloudy"].includes(condition) && windKph >= WIND_THRESHOLD_KPH) condition = "wind";
+    const hourly = normalizeHourly(payload.hourly);
     return {
       temperatureC: roundOne(temperatureC),
       apparentTemperatureC: roundOne(apparentTemperatureC),
@@ -103,8 +112,49 @@
       windKph: roundOne(windKph),
       isDay: current.is_day === 1 ? true : (current.is_day === 0 ? false : null),
       observedAt: String(current.time || "").trim(),
-      fetchedAt
+      fetchedAt,
+      ...(hourly ? { hourly } : {})
     };
+  }
+
+  // The provider sends hourly times in GMT without a zone suffix. Only the
+  // first hour is kept; the rest follow one hour apart. A missing or damaged
+  // forecast never blocks the current reading.
+  function normalizeHourly(hourly) {
+    const times = Array.isArray(hourly?.time) ? hourly.time.slice(0, FORECAST_HOURS) : [];
+    const startMs = Date.parse(`${times[0] || ""}:00Z`);
+    if (!times.length || Number.isNaN(startMs)) return null;
+    return cleanForecast({
+      start: new Date(startMs).toISOString(),
+      feelsC: hourly.apparent_temperature,
+      rainChance: hourly.precipitation_probability,
+      precipitationMm: hourly.precipitation,
+      snowfallCm: hourly.snowfall,
+      windKph: hourly.wind_speed_10m
+    }, times.length);
+  }
+
+  function cleanForecast(value, expected = value?.feelsC?.length) {
+    const start = optionalTime(value?.start);
+    const series = (list, low, high, fallback) => {
+      if (!Array.isArray(list) || list.length < expected) return null;
+      const values = list.slice(0, Math.min(expected, FORECAST_HOURS)).map((entry) => {
+        if (entry === null && fallback !== undefined) return fallback;
+        const number = typeof entry === "number" ? entry : NaN;
+        return number >= low && number <= high ? roundOne(number) : NaN;
+      });
+      return values.every(Number.isFinite) ? values : null;
+    };
+    if (!start || !(expected > 0)) return null;
+    const result = {
+      start,
+      feelsC: series(value.feelsC, -120, 80),
+      rainChance: series(value.rainChance, 0, 100, 0),
+      precipitationMm: series(value.precipitationMm, 0, 1000, 0),
+      snowfallCm: series(value.snowfallCm, 0, 1000, 0),
+      windKph: series(value.windKph, 0, 500, 0)
+    };
+    return Object.values(result).every(Boolean) ? result : null;
   }
 
   function normalizeCachedWeather(record) {
@@ -119,6 +169,7 @@
       const windKph = finiteNumber(record.windKph, 0, 500, "windKph");
       const fetchedAt = optionalTime(record.fetchedAt);
       if (!fetchedAt || !CONDITIONS.includes(record.condition)) return null;
+      const hourly = record.hourly ? cleanForecast(record.hourly) : null;
       return {
         temperatureC: roundOne(temperatureC),
         apparentTemperatureC: roundOne(apparentTemperatureC),
@@ -130,7 +181,8 @@
         windKph: roundOne(windKph),
         isDay: typeof record.isDay === "boolean" ? record.isDay : null,
         observedAt: String(record.observedAt || "").trim(),
-        fetchedAt
+        fetchedAt,
+        ...(hourly ? { hourly } : {})
       };
     } catch (error) {
       return null;
@@ -248,6 +300,60 @@
       observedAt: "",
       fetchedAt: ""
     };
+  }
+
+  // The weather for the hours the outfit will be worn: the rest of today up to
+  // 9 pm, or the next four hours in the evening. Returns null when nothing is
+  // known, so the picker can say so and dress for a mild day.
+  function deriveDay(input) {
+    const context = input?.context;
+    if (!context || context.ignored) return null;
+    const now = new Date(input?.now === undefined ? Date.now() : input.now);
+    const shift = { warmer: 3, colder: -3 }[context.adjustment] || 0;
+    const exposure = context.exposure || "outdoors";
+    const cached = context.mode === "automatic" ? normalizeCachedWeather(input?.cachedWeather) : null;
+    const age = cached ? now.getTime() - Date.parse(cached.fetchedAt) : Infinity;
+    const hours = cached?.hourly && age <= FORECAST_MAX_MS ? dayHours(cached.hourly, now) : [];
+    if (!hours.length) {
+      const known = context.active && context.effectiveTemperatureC !== null;
+      if (!context.active) return null;
+      const wet = context.rainExpected || ["rain", "snow"].includes(context.condition) || context.precipitationBucket !== "none";
+      return {
+        source: context.source, exposure, coldC: known ? context.effectiveTemperatureC : null, warmC: known ? context.effectiveTemperatureC : null,
+        nowC: known ? context.effectiveTemperatureC : null, wet, snow: context.condition === "snow", windy: context.windBucket === "windy",
+        coldHour: null, warmHour: null, wetFromHour: null, hours: []
+      };
+    }
+    const feels = hours.map((hour) => roundOne(hour.feelsC + shift));
+    const coldC = Math.min(...feels);
+    const warmC = Math.max(...feels);
+    const damp = hours.filter((hour) => hour.rainChance >= WET_PROBABILITY || hour.precipitationMm >= 1);
+    const snowfall = hours.reduce((sum, hour) => sum + hour.snowfallCm, 0);
+    const raining = context.active && ["rain", "snow"].includes(context.condition);
+    return {
+      source: "forecast", exposure, coldC, warmC, nowC: feels[0],
+      wet: damp.length > 0 || context.rainExpected === true || raining,
+      snow: (damp.length > 0 && snowfall >= 0.5) || (context.active && context.condition === "snow"),
+      windy: Math.max(...hours.map((hour) => hour.windKph)) >= WIND_THRESHOLD_KPH,
+      coldHour: hours[feels.indexOf(coldC)].hour, warmHour: hours[feels.indexOf(warmC)].hour,
+      wetFromHour: damp.length && !raining ? damp[0].hour : null,
+      hours: hours.map((hour, at) => ({ hour: hour.hour, feelsC: feels[at], wet: damp.includes(hour) }))
+    };
+  }
+
+  function dayHours(forecast, now) {
+    const start = Date.parse(forecast.start);
+    const hourMs = 60 * 60 * 1000;
+    const thisHour = Math.floor(now.getTime() / hourMs) * hourMs;
+    const at = (hour) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour).getTime();
+    const evening = now.getHours() >= DAY_END_HOUR - 3;
+    const from = Math.max(thisHour, at(DAY_START_HOUR));
+    const until = evening ? thisHour + 4 * hourMs : at(DAY_END_HOUR);
+    return forecast.feelsC.map((feelsC, index) => ({
+      time: start + index * hourMs, hour: new Date(start + index * hourMs).getHours(), feelsC,
+      rainChance: forecast.rainChance[index], precipitationMm: forecast.precipitationMm[index],
+      snowfallCm: forecast.snowfallCm[index], windKph: forecast.windKph[index]
+    })).filter((hour) => hour.time >= from && hour.time <= until);
   }
 
   function targetWarmth(context) {
@@ -455,6 +561,8 @@
           url.searchParams.set("latitude", String(latitude));
           url.searchParams.set("longitude", String(longitude));
           url.searchParams.set("current", CURRENT_FIELDS.join(","));
+          url.searchParams.set("hourly", HOURLY_FIELDS.join(","));
+          url.searchParams.set("forecast_days", "2");
           url.searchParams.set("temperature_unit", "celsius");
           url.searchParams.set("wind_speed_unit", "kmh");
           url.searchParams.set("precipitation_unit", "mm");
@@ -605,12 +713,14 @@
   return {
     PROVIDER_URL,
     CURRENT_FIELDS,
+    HOURLY_FIELDS,
     CONDITIONS,
     UNITS,
     ADJUSTMENTS,
     EXPOSURES,
     FRESH_MAX_MS,
     STALE_MAX_MS,
+    FORECAST_MAX_MS,
     AUTO_REFRESH_MIN_MS,
     FAILURE_BACKOFF_MS,
     REQUEST_TIMEOUT_MS,
@@ -623,6 +733,7 @@
     normalizeCachedWeather,
     weatherFreshness,
     deriveEffectiveContext,
+    deriveDay,
     targetWarmth,
     warmthContribution,
     combinedWarmth,

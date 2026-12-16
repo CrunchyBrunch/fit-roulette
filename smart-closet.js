@@ -1,10 +1,12 @@
 (function (root, factory) {
   const contextEngine = root?.FitRouletteContextEngine
     || (typeof require === "function" ? require("./context-engine.js") : null);
-  const api = factory(contextEngine);
+  const garments = root?.FitRouletteGarments
+    || (typeof require === "function" ? require("./garments.js") : null);
+  const api = factory(contextEngine, garments);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.FitRouletteSmartCloset = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (ContextEngine) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (ContextEngine, Garments) {
   "use strict";
 
   const SCHEMA_VERSION = 5;
@@ -751,6 +753,7 @@
     if (!items.every((item) => item.status === "available")) return hardFailure(result, "One or more items are not available.");
     for (let i = 0; i < items.length; i += 1) {
       for (let j = i + 1; j < items.length; j += 1) {
+        if (Garments?.cannotStack(items[i], items[j])) return hardFailure(result, `${items[i].name} does not layer with ${items[j].name}.`);
         if (!canWearTogether(items[i], items[j])) continue;
         const pair = canonicalPair(items[i].id, items[j].id).join("|");
         const relationship = relationships.find((record) => record.itemIds.join("|") === pair);
@@ -919,6 +922,12 @@
     return { valid: true, score, reason: "" };
   }
 
+  // The same legacy rules for two garments at a time, for the picker.
+  function legacyPair(a, b) {
+    const result = legacyCompatibility([a, b]);
+    return { blocked: !result.valid, score: result.valid ? result.score : 0 };
+  }
+
   function validDateOnly(value) {
     if (!value) return "";
     if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -1007,6 +1016,7 @@
     relationshipType,
     setRelationship,
     canWearTogether,
+    legacyPair,
     semanticCompatibility,
     itemColors,
     normalizeCategory,
