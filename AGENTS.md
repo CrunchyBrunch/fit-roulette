@@ -3,7 +3,7 @@
 ## Scope and architecture
 - Read `README.md` for the current release and workflow. This is a static, local-first vanilla HTML/CSS/JavaScript PWA; npm dependencies support verification only.
 - Keep changes scoped to the requested feature or fix. Use a task branch in the current checkout; do not rely on the original author's Windows path.
-- Read `CONTEXT_ENGINE.md` when changing weather, layers, compatibility, or generation; read `INSIGHTS.md` when changing analysis or coverage.
+- Read `CONTEXT_ENGINE.md` when changing weather, layers, compatibility, or generation; read `PICKER.md` when changing outfit choice, the on-device record or learned taste; read `INSIGHTS.md` when changing analysis or coverage.
 
 ## Admin and specialist chats
 - **Admin** owns the [Fit Roulette roadmap in Notion](https://app.notion.com/p/3d80c88d6b908159abeccab87d029ae0). Use Current Focus, Next Milestone, and the owner's direction to pick the next actionable task. Daily Use Notes are candidates until promoted. Define the outcome, scope, stop point, and acceptance evidence; track the assigned chat, revision, blockers, and next decision. Admin checks evidence and handles operations only within granted authority. Leave investigation and implementation with one specialist.
@@ -41,6 +41,9 @@ Acceptance and return: [checks, evidence, unresolved findings, and any decision 
 - Unsupported future schemas, malformed data, and prohibited location fields must remain protected. Never overwrite recovery originals or partially save a failed import/edit.
 - Generated/viewed/rerolled outfits are not logged use. History edits preserve identity, provenance, snapshots, and missing references according to the existing contracts.
 - Tests use synthetic fixtures and isolated browser contexts. Never inspect or commit personal closet exports, browser storage, real coordinates, or location history.
+- `fitRoulette.signals.v1` is the picker's own record. Never put suggestions in history, and never let a failure to write this record block wearing, editing or importing. It holds no location.
+- Outfit changes must pass `verify-fit-roulette-v2.0-picker.js`. If a hard rule needs an exception, change the rule and `PICKER.md`, not the limit in the check.
+- Learned taste stays behind its test. Do not turn it on by default or lower its bar without simulation evidence that it stays off for random choices.
 - Keep weather opt-in and foreground-only. Preserve offline/permission-denied fallback, location minimization, and read-only Insights behavior.
 
 ## Verification

@@ -2,9 +2,11 @@
 
 Fit Roulette is a free, static, local-first outfit picker PWA. It uses vanilla HTML, CSS, and JavaScript, stores closet data in `localStorage`, and works without a backend, account, paid API, or database server.
 
-Current release: **1.6.5 - Generation Scoring Cache**
+Current release: **2.0.0 - Ready When You Open It**
 
-Generation reuses deterministic scoring work within each synchronous candidate build while preserving random draws and matching rules. See [generation performance](GENERATION_PERFORMANCE.md) for cache validity, exact-baseline parity checks, measured gains and remaining main-thread blocking. Cooperative scheduling is deferred.
+Open the app and one outfit is waiting, drawn in your clothes' real colors and dressed for the whole day. Tap **Wear it**, or tap why not: too warm, too cold, in the wash, too dressy, too casual, don't like it. Swipe for another. Tap any piece to keep it, swap it, wash it or leave it out.
+
+[PICKER.md](PICKER.md) explains how outfits are chosen, how that was tested, and what is still unproven.
 
 ## Run Locally
 
@@ -34,6 +36,11 @@ If Python is not available, any static file server works.
    - `smart-closet.js`
    - `insights.js`
    - `manual-slots.js`
+   - `garments.js`
+   - `stylist.js`
+   - `signals.js`
+   - `art.js`
+   - `learn-worker.js`
    - `app.js`
    - `manifest.json`
    - `sw.js`
@@ -41,6 +48,7 @@ If Python is not available, any static file server works.
    - `.nojekyll`
    - `README.md`
    - `INSIGHTS.md`
+   - `PICKER.md`
    - `CHANGELOG.md`
 3. Commit and push to GitHub.
 4. In GitHub, open the repository settings.
@@ -60,7 +68,7 @@ The app uses relative paths (`./index.html`, `icons/...`, `app.js`, `styles.css`
 ## Update The App
 
 1. Edit the static files.
-2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v1.6.5`.
+2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.0.0`.
 3. Commit and push.
 4. Open the deployed app once while online so the service worker can cache the new version.
 
@@ -69,16 +77,16 @@ Installed PWA copies may need a refresh after deployment because iOS Safari can 
 You can confirm the deployed version from the app:
 
 1. Open Fit Roulette.
-2. Go to Data.
+2. Tap the sliders icon to open Settings.
 3. Check the visible app version under the settings controls.
 
-The Data screen stores daily-use preferences including:
+Settings stores daily-use preferences including:
 
-- `Default Occasion` chooses the initial Generate occasion without changing manual occasion selections during a session.
-- `After Logging` controls whether a logged outfit remains visible or is cleared.
+- `Default occasion` is the one Today opens on. If you usually log a different occasion on this weekday, Today opens on that one instead.
+- `After you wear it` controls whether a logged outfit remains visible or is cleared.
 - `Temperature Unit` controls Fahrenheit/Celsius display without changing context scoring.
 
-Build Around uses a category selector followed by a short item selector. Reroll tracks combinations viewed only for the current in-memory generation context, prefers unseen fits first, and enables controlled repeats after the valid pool is exhausted. `Reset viewed fits` restarts that temporary session without changing outfit history.
+"Keep this" on any piece, or **Start with a piece** in the weather sheet, builds the rest of the outfit around it. Asking for another outfit changes the main pieces first, and swiping back returns to the last one.
 
 ## Closet Insights
 
@@ -92,39 +100,25 @@ All analysis remains local. Insights does not request location, call Open-Meteo,
 
 ## Context And Weather
 
-Outfit context is optional. Generation remains functional with no location permission, no network connection, no cached weather, or an expired reading. Manual temperature, broad conditions, warmer/colder adjustment, rain expectation, indoor/outdoor exposure, and Ignore Weather are session controls; manual overrides are not saved as preferences.
+Weather is optional. The app works with no location, no network and no forecast, and says when it is dressing you for a mild day.
 
-`Use Current Location` is the explicit action for first-time permission. Once automatic weather is enabled, startup, Generate/Reroll, visible resume, `pageshow`, and connectivity recovery share one foreground resolver: fresh cache is immediate, while stale, expired, or missing data is refreshed when permission allows. A successful automatic refresh has a 15-minute throttle; a failed refresh instead receives a separate 30-second backoff and may recover later in the same session without requiring routine manual Refresh. Permission prompt or denied states retain the saved opt-in and visibly fall back without blocking, prompting repeatedly, or duplicating generation. Browsers without the Permissions API use the same bounded failure backoff rather than a permanent session guard. No repeating retry timer, background polling, or background location was added. Fit Roulette rounds coordinates before sending them directly to Open-Meteo and does not store coordinates, accuracy, location history, raw provider payloads, or coordinate-bearing request URLs. Closet contents, history, garment data, and identity are never sent to the provider.
+With the local forecast on, the app asks Open-Meteo for current conditions and the next two days of hourly feels-like temperature, rain chance, rain, snow and wind. Today uses the hours you will be out: 7 am to 9 pm, or the next four hours in the evening. The forecast stays useful for 12 hours, so an outfit is ready in the afternoon with no signal. Readings of current conditions keep their older limits: fresh for 60 minutes, stale for 6 hours.
 
-Persistent Automatic Weather configuration, temperature unit, provider status, refresh, and disable actions live in Data. Generate keeps the effective context the next roll will use, a compact attention message when fallback is relevant, and session-only Manual Context, stale-cache awareness, adjustment, exposure, rain, and Ignore Weather controls. Manual, Ignore Weather, provider failure, and neutral fallback therefore never make an enabled automatic preference appear disabled or hide the context that will affect generation.
+`Use Current Location` in Settings is the only action that asks for permission. The app rounds coordinates to two decimals, sends them straight to Open-Meteo, and never stores them. A successful refresh waits 15 minutes before the next one; a failed refresh waits 30 seconds. There is no background polling. Picking an outfit never waits on the network when a usable forecast is saved. If new weather makes an outfit you have not touched wrong, the app replaces it and says so.
 
-Footwear-aware reconciliation adds a compatible available sock after shoes are selected. Sandals and explicitly sockless footwear remain sockless; sneakers, running shoes, boots, and conservative custom footwear expect socks; dress shoes prefer dress socks. If no compatible sock or complete alternate shoe exists, generation remains usable and identifies the missing sock instead of inventing one. Generated results display in stable wear order without changing scoring, history, signatures, or saved item order.
+The weather pill on Today opens the hours ahead and one-day changes: your own temperature and conditions, warmer or colder than reported, indoors or outdoors, expecting rain, or ignore weather. These are not saved as preferences.
 
-The item editor is one shared workflow across Add Item, Edit, Add Similar, and Save and Add Similar. New items may start from an optional garment preset, whose visible and accessible state distinguishes an exact preset from a customized draft. Presets never save automatically and are hidden during ordinary Edit and Similar flows. New drafts use ordinary validation rather than migration-review messaging; genuine imported or migrated review reasons remain visible until a valid review/save clears them. Multiple validation issues receive a summary, inline explanations, accessible invalid state, and first-error focus without partially saving. Opening any editor mode focuses its heading instead of summoning a text keyboard; pointer opening suppresses only the heading's native rectangle, while keyboard opening retains an app-themed focus indicator. Modified drafts remain protected across Close, Escape, backdrop, navigation where supported, and reload/tab close. Exact high-confidence identity matches receive a non-blocking Possible Duplicate decision with Review Existing, Save Anyway, and Continue Editing; intentional identical garments remain valid and no warning state is persisted. Prefer Together and Never Pair remain independent lazy disclosures, and native segmented inputs stay accessible without widening the editor at 320px and 359px.
+The item editor is one shared form for Add Item, Edit, Add Similar, and Save and Add Similar, with a live drawing of the piece. Presets fill in sensible defaults and never save on their own. Validation lists every problem, marks each field, and never saves part of an item. Drafts are protected when you close, press Escape or leave the page.
 
-The editor follows the same user-facing order in every mode: identity, garment details, appearance, occasions and formality, weather and layering, matching preferences, then advanced/administrative details. Pattern precedes its conditional Secondary Color. Primary and applicable Secondary Color use text-labeled swatches as the visible selection interaction. The visually hidden native controls retain one authoritative state path without duplicate announcements; canonical values, independent primary/secondary state, validation, custom color strings, and stored semantics are unchanged. Warmth, rainwear, protection, and eligible layer roles remain grouped without changing stored data or matching semantics.
+Logging by hand keeps date, occasion, partial outfits, notes and history. One base top, one mid layer, one outer layer, and one each of bottoms, shoes, belt and socks can be selected; a new choice replaces the one in its slot and says so. Editing history keeps the record's identity, source, saved item details and missing references. Changing its date removes the saved weather, with a warning.
 
-Manual outfit logging retains date, occasion, partial outfits, notes, provenance, and history behavior with structured garment search, a live selected count, and a removable selected-garment summary. Category disclosures keep selected names visible while collapsed, and search never clears selections. History Edit uses the same form transactionally: it preserves record identity, source, saved item snapshots, missing references, and same-date context; changing the date removes the old context snapshot with an explicit warning because the app cannot reconstruct historical conditions.
+Closet is a grid of drawn pieces with search, category chips and filters. **Show details** switches to a list with labels, occasions and Add Similar. Pieces sent to the wash from Today wait on a shelf at the top until you mark them clean. New items can pick up a color and pattern from their name, such as `Navy Striped Polo`; you can change both.
 
-Manual Log and History Edit share deterministic slot guardrails in `manual-slots.js`: one base top plus at most one eligible mid/outer layer, and one bottom, shoe item, belt, and sock item. Flexible Base/Mid garments can fill either upper slot. Selecting a replacement updates only the affected draft slot and announces the removed names. Accessories and unknown metadata receive no invented occupancy model. These rules do not change generator eligibility or scoring.
-
-Existing historical conflicts are identified but never silently repaired on open. Note/date-only edits preserve the original logged IDs and snapshots; existing conflicts (or subsets) may remain. Selecting a replacement resolves only its own slot group, keeping unrelated historical conflicts and missing references. Historical metadata is snapshot-first. Save remains transactional, and discard does not write. Physical layer fit and multiple optional layers are not modeled.
-
-The global **Add Item** action is the single editor entry point from every section. Closet defaults to a compact scanning view; **Show details** reveals optional labels and occasion chips without hiding status or review warnings. This display choice is transient. Closet and Generate share a decorative category/color/pattern tile, with adjacent text and honest custom/unknown fallbacks. Filters retain native disclosure semantics with an explicit chevron. Generation has a restrained pending-only pulse that respects reduced motion; no artificial delay or new generation call is added.
-
-Manual dialogs retain heading focus for announcements, with a visible indicator for keyboard entry and no pointer-only heading rectangle. Native date fields use explicitly shrinkable grid, label, and dialog boundaries. Automated Chromium checks cover 320px/359px, enlarged text, light/dark and forced colors. WebKit is unavailable in the verification environment: a physical iPhone Safari **and installed-home-screen PWA** date-dialog check remains required after deployment. Desktop viewport emulation does not prove native iOS picker or nonzero safe-area behavior; existing viewport-fit and bottom safe-area padding are retained.
-
-Closet keeps Search prominent and places exact saved color, subtype, pattern, formality, occasion, and status filters in a transient disclosure. Garment cards use small dependency-free category icons plus color/pattern swatches while keeping category and color text. New Add Item drafts may recognize conservative canonical color and explicit pattern words in the name, such as `Navy Striped Polo`; suggestions are editable, local, and disabled for Edit and Add Similar.
-
-Generation announces a visible busy state before expensive work and uses in-memory indexes for wardrobe eligibility, exact bans, and logged-recency lookups. These indexes are invalidated after relevant data changes and are never exported or persisted. Candidate order, scoring, random selection, matching, weather behavior, and history semantics are unchanged.
-
-Fresh cached current conditions are at most 60 minutes old. A reading older than 60 minutes and no more than 6 hours old is labeled stale and requires explicit awareness before it affects a roll. Older readings are expired and cannot influence generation. Failed refreshes retain the last valid normalized cache. Provider readings are modeled current conditions, not live sensors or safety advice.
-
-[Weather data by Open-Meteo](https://open-meteo.com/) is used through the current-conditions endpoint for this free, noncommercial app. Open-Meteo's free service requires attribution and noncommercial use; commercialization requires a new provider and licensing review. Coordinates sent to Open-Meteo may be processed under its [privacy terms](https://open-meteo.com/en/terms).
+[Weather data by Open-Meteo](https://open-meteo.com/) provides the forecast for this free, noncommercial app. Open-Meteo's free service requires attribution and noncommercial use; commercialization requires a new provider and licensing review. Coordinates sent to Open-Meteo may be processed under its [privacy terms](https://open-meteo.com/en/terms).
 
 ## Export And Import Closet Data
 
-Fit Roulette stores your wardrobe, history, banned combos, optional rejection feedback, and settings in the browser's `localStorage`.
+Fit Roulette stores your wardrobe, history, banned combos, optional rejection feedback, and settings in the browser's `localStorage` under `fitRoulette.v1`. The picker's own record of suggestions and taps sits under `fitRoulette.signals.v1`. A backup file contains both. After you log an outfit, the app reminds you to save a copy if you never have, or if 30 days have passed since the last one and you have logged something since.
 
 Protected originals listed by the app are browser-local recovery values, not files in a computer backup folder. Downloaded JSON exports are separate files managed by the user and browser. A conservative manual policy is to keep the newest verified export, the previous known-good release, major milestones, and any explicitly labeled archives in a dedicated folder. The browser app cannot silently rotate, rename, inspect, or delete arbitrary downloaded files.
 
@@ -135,14 +129,14 @@ Schema-v5 garments retain every schema-v4 field and add independent eligible lay
 To back up:
 
 1. Open the app.
-2. Go to Data.
+2. Open Settings.
 3. Tap `Export JSON Backup`.
 4. Save the downloaded JSON file somewhere safe.
 
 To restore:
 
 1. Open the app.
-2. Go to Data.
+2. Open Settings.
 3. Tap `Import JSON Backup`.
 4. Choose a previously exported JSON file.
 5. Confirm the import.
@@ -155,7 +149,7 @@ When a confirmed schema 1-4 backup is imported, the schema-5 app stores the exac
 
 1. Deploy the app to an HTTPS URL, such as GitHub Pages.
 2. Open the deployed URL in Safari on iPhone.
-3. Open Data and confirm the app displays version `1.6.5`.
+3. Open Settings and confirm the app displays version `2.0.0`.
 4. If an older Fit Roulette icon is already installed, remove that Home Screen copy before reinstalling; iOS may retain its old icon.
 5. Return to Safari, tap the Share button, then tap `Add to Home Screen`.
 6. Confirm the name `Fit Roulette` and add it.
@@ -170,7 +164,7 @@ Launch the new Home Screen icon once while online. It should open as a standalon
 - `sw.js` caches the static app shell and serves `index.html` for navigation while offline.
 - Closet and normalized context data stay local to the browser through `localStorage`; opt-in coordinates are sent directly to Open-Meteo and are never stored by Fit Roulette.
 
-The v1.6.5 release uses service-worker cache `fit-roulette-v1.6.5`, synchronized with the visible app version. The cache includes the complete application shell, including `context-engine.js`, `smart-closet.js`, `insights.js`, and `manual-slots.js`. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
+The v2.0.0 release uses service-worker cache `fit-roulette-v2.0.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
 
 ## Verify
 
@@ -197,7 +191,7 @@ The canonical gate requires both Playwright Chromium and WebKit. `verify:install
 
 Before release acceptance, check **physical iPhone Safari and the installed-home-screen PWA**, including native date dialogs, nonzero safe areas, update behavior, and offline relaunch. Chromium emulation and Linux WebKit cannot prove those device behaviors.
 
-The historical migration and static entry points route to the current checks by default. Set `FIT_ROULETTE_RUN_V133_HARNESS=1` only when intentionally examining the preserved v1.3.3 harness code. Context architecture is documented in `CONTEXT_ENGINE.md`; Insights contracts and limitations are documented in `INSIGHTS.md`.
+The historical migration and static entry points route to the current checks by default. Set `FIT_ROULETTE_RUN_V133_HARNESS=1` only when intentionally examining the preserved v1.3.3 harness code. The picker is documented in `PICKER.md`; context architecture is documented in `CONTEXT_ENGINE.md`; Insights contracts and limitations are documented in `INSIGHTS.md`.
 
 Release notes are maintained in `CHANGELOG.md`.
 

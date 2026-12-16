@@ -122,10 +122,11 @@
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   }
 
-  // Outfits turned down with "Don't like it" in the last month.
-  function quietOutfits(state, now) {
+  // Outfits turned down with "Don't like it" in the last month, by their main
+  // pieces. Other socks do not make it a different outfit.
+  function quietOutfits(state, now, isMain = () => true) {
     return new Set(state.events.filter((event) => event.type === "reject" && event.reason === "dislike" && event.items && now - Date.parse(event.at) < 30 * DAY_MS)
-      .map((event) => [...event.items].sort().join("|")));
+      .map((event) => event.items.filter(isMain).sort().join("|")));
   }
 
   // The one number that matters: did you wear the first thing it showed you,
@@ -196,9 +197,10 @@
       const others = options.alternatives(entry, outfit);
       if (others.length) result.push({ kind: "log", at: new Date(time).toISOString(), occasion: entry.occasion, options: [outfit, ...others] });
     });
-    return result.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-400);
+    return result.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-MAX_CHOICES);
   }
 
+  const MAX_CHOICES = 300;
   const SCALE = 12;
   const MIN_CHOICES = 30;
 
@@ -320,6 +322,14 @@
     return result;
   }
 
+  // The whole test in one call, for the page or for learn-worker.js. The
+  // standard picker judges each choice without history or weather, because
+  // neither says anything about taste.
+  function learnTaste({ choices: list, pairRelationships }) {
+    const request = { wardrobe: [], history: [], pairRelationships, day: null, now: 0 };
+    return learn(list, (items, choice) => Stylist.evaluate({ ...request, occasion: choice.occasion }, items)?.score ?? -60);
+  }
+
   // "Too warm" and "too cold" taps set a personal offset in clo. It moves
   // slowly, needs three taps in one direction, and is tested the same way:
   // does it predict the later taps better than no offset?
@@ -344,6 +354,6 @@
 
   return {
     KEY, UNREADABLE_KEY, VERSION, MAX_EVENTS, TYPES, REASONS, MIN_CHOICES, BACKUP_AFTER_DAYS,
-    fresh, normalize, load, save, record, dayKey, quietOutfits, firstPickRate, backupStatus, choices, learn, learnWarmth
+    fresh, normalize, load, save, record, dayKey, quietOutfits, firstPickRate, backupStatus, choices, learn, learnTaste, learnWarmth
   };
 });

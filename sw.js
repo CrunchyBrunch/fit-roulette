@@ -12,6 +12,7 @@ const APP_ASSETS = [
   "./stylist.js",
   "./signals.js",
   "./art.js",
+  "./learn-worker.js",
   "./app.js",
   "./manifest.json",
   "./icons/icon-180.png",

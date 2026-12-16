@@ -60,7 +60,7 @@ function live(closet, seed, strength, days, taste = null) {
 
 function learnFrom(closet, lived) {
   const list = Signals.choices(lived.state, { wardrobe: closet, history: lived.history });
-  return Signals.learn(list, (items, choice) => Stylist.evaluate({ wardrobe: closet, history: [], occasion: choice.occasion, day: null, now: START }, items)?.score ?? -60);
+  return Signals.learnTaste({ choices: list, pairRelationships: [] });
 }
 
 function run({ strength, people, days, offset = 0 }) {

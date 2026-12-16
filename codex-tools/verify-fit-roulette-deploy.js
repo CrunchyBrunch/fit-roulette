@@ -31,7 +31,7 @@ assert(html.includes('href="./styles.css?v=2.0.0"'), "Versioned stylesheet path 
 assert(html.includes('<meta name="apple-mobile-web-app-capable" content="yes">'), "Standalone Apple metadata is missing.");
 assert(html.includes('<meta name="apple-mobile-web-app-title" content="Fit Roulette">'), "Apple app title is missing.");
 assert(html.includes('<meta name="apple-mobile-web-app-status-bar-style" content="default">'), "Apple status bar metadata is missing.");
-assert((html.match(/<meta name="theme-color"/g) || []).length === 1, "Theme color metadata should be declared once.");
+assert((html.match(/name="theme-color" content="#[0-9a-f]{6}" media="\(prefers-color-scheme: (?:light|dark)\)"/g) || []).length === 2, "Theme color needs one value for light and one for dark.");
 
 assert(manifest.name === "Fit Roulette", "Manifest name is incorrect.");
 assert(manifest.short_name === "Fit Roulette", "Manifest short_name is incorrect.");
