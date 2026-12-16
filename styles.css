@@ -440,9 +440,9 @@ button.piece-button:active { background: var(--fill); }
 .category-chips::-webkit-scrollbar { display: none; }
 .category-chip { flex: none; min-height: 44px; padding: 0 17px; border-radius: 999px; background: var(--fill); font-size: 0.9375rem; font-weight: 600; transition: background-color 0.2s, color 0.2s; }
 .category-chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
-.closet-tools { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.closet-tools { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0 8px; }
 .closet-filter-details { flex: 1; min-width: 0; }
-.closet-filter-details > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 999px; font-size: 0.9375rem; font-weight: 600; }
+.closet-filter-details > summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; max-width: 100%; min-height: 44px; padding: 0 10px; border-radius: 999px; font-size: 0.9375rem; font-weight: 600; }
 .summary-count { color: var(--muted); font-size: 0.8438rem; font-weight: 500; }
 .filter-chevron, .relationship-picker > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 0.25s var(--ease); opacity: 0.6; }
 .closet-filter-details[open] .filter-chevron, .relationship-picker[open] > summary::after { transform: translateY(4px) rotate(225deg); }
@@ -452,7 +452,7 @@ button.piece-button:active { background: var(--fill); }
 .closet-list, .closet-group-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
 .closet-group { grid-column: 1 / -1; min-width: 0; }
 .closet-group-title { margin: 8px 2px 12px; font-size: 1.125rem; font-weight: 700; }
-.closet-card { position: relative; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 150px; }
+.closet-card { position: relative; min-width: 0; }
 .closet-card > .small-meta { grid-column: 1 / -1; }
 .closet-list > .closet-card:only-child:not([data-item-id]) { grid-column: 1 / -1; display: grid; justify-items: center; gap: 12px; padding: 44px 12px; text-align: center; }
 .card-topline { display: grid; gap: 8px; min-width: 0; }
