@@ -1,5 +1,14 @@
 # Changelog
 
+## Fit Roulette v2.1.0 &mdash; Closet Replay
+
+- Insights opens with a transparent Closet Score: the percentage of distinct logged top/bottom/shoe trios with a one-piece variation elsewhere in history. Withheld below three distinct trios or three local logged days; not a wardrobe grade.
+- Replay actual logged examples with saved garment names, dates, illustrations, same/changed labels and other logged layers. Previous/Next works with keyboard and reduced motion.
+- Descriptive Closet Personality and a last-seven-local-days observation explain their evidence. Existing inventory, activity, coverage and evaluation tools remain accessible.
+- Replay uses saved garment details first. It excludes future, impossible, incomplete and ambiguous records. Existing activity reports retain their earlier date handling. Repeats and unused inventory add no points.
+- Schema 5, primary/recovery keys, import/export and picker behavior are unchanged. No persisted analytics, requests or writes from Replay.
+- Physical iPhone Safari and installed-PWA acceptance remains a separate manual check.
+
 ## Fit Roulette v2.0.0 &mdash; Ready When You Open It
 
 **Today**

@@ -284,11 +284,18 @@ async function learningFlow(browser, url) {
     const api = window.__fitRouletteTest;
     const signals = api.getSignals();
     const outfits = api.getOutfits("casual");
-    // Someone who likes one color on top and passes on the rest.
+    // The shortlist changes with the day. Sampling every seventh outfit can
+    // leave so few positive examples that always rejecting ties the learner.
+    // Show both verdicts equally often, with a mix of other pieces in each.
+    const likes = (outfit) => /navy|black/.test(outfit.items.find((item) => item.id === outfit.topId).primaryColor);
+    const accepted = outfits.filter(likes);
+    const passed = outfits.filter((outfit) => !likes(outfit));
+    if (!accepted.length || !passed.length) throw new Error("The taste fixture requires both top-color groups.");
     const start = Date.now() - 60 * 86400000;
     for (let index = 0; index < 120; index += 1) {
-      const outfit = outfits[(index * 7) % outfits.length];
-      const liked = /navy|black/.test(outfit.items.find((item) => item.id === outfit.topId).primaryColor);
+      const group = index % 2 ? accepted : passed;
+      const outfit = group[Math.floor(index / 2) % group.length];
+      const liked = likes(outfit);
       signals.events.push({ at: new Date(start + index * 3600000).toISOString(), type: liked ? "wear" : "reject", ...(liked ? {} : { reason: "dislike" }), occasion: "casual", items: outfit.items.map((item) => item.id) });
     }
     const before = api.getOutfits("casual")[0].score;
