@@ -68,6 +68,19 @@ async function check(browser, server, engine, config, state = fixture()) {
     assert.equal(await page.locator("#closetReplay img").count(), 0, "Saved image URLs must not make remote requests.");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     assert.equal(overflow, false, `${engine}/${config.name}: horizontal overflow`);
+    if (config.largeText) {
+      // The native Build Around menu used to overflow with wider fonts in
+      // WebKit, even when the default Windows font fit the same viewport.
+      for (const family of ["Verdana, sans-serif", "monospace"]) {
+        const style = await page.addStyleTag({ content: `html { font-family: ${family} !important; }` });
+        const widths = await page.evaluate(() => {
+          const field = document.querySelector(".insights-build-around-field");
+          return [document.documentElement.scrollWidth - innerWidth, field.scrollWidth - field.clientWidth];
+        });
+        assert(widths.every((delta) => delta <= 0), `${engine} ${family} overflow (page, field): ${widths}`);
+        await style.evaluate((node) => node.remove());
+      }
+    }
     if (await page.locator('[data-replay-step="1"]').isVisible()) {
       const old = await page.locator("#replayExample").textContent();
       await page.locator('[data-replay-step="1"]').focus();
