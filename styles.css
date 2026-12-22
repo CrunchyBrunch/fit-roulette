@@ -514,9 +514,11 @@ button.piece-button:active { background: var(--fill); }
 .history-actions [data-action="delete-log"] { color: var(--muted); }
 .history-note { font-size: 0.9375rem; overflow-wrap: anywhere; }
 
-.insights-intro { margin: 0 4px 18px; color: var(--muted); }
+#screen-insights, :root[data-view="insights"] #screenTitle { overflow-wrap: anywhere; }
+/* WebKit can extend a native menu's layout beyond its field at large text sizes. */
+#screen-insights .field select { white-space: normal; text-overflow: ellipsis; }
 .insights-group { min-width: 0; margin-top: 26px; }
-.insights-group-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 0 2px 12px; }
+.insights-group-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 0 2px 12px; }
 .insights-group-heading > *, .insights-disclosure summary > * { min-width: 0; }
 .insights-group-heading h3, .insights-disclosure h3 { font-size: 1.1875rem; font-weight: 700; }
 .insight-type, .insight-range { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
@@ -546,8 +548,8 @@ button.piece-button:active { background: var(--fill); }
 .insight-card h4, .evaluation-conclusion h4 { margin: 3px 0 6px; font-size: 1.0625rem; }
 .insight-value { font-size: 1.125rem; font-weight: 650; }
 .insight-evidence, .insight-limitation, .insight-limitations, .insight-denominator { margin-top: 6px; color: var(--muted); font-size: 0.875rem; }
-.insight-breakdown > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 10px 16px; font-weight: 600; }
-.insight-breakdown > summary span:last-child { color: var(--muted); font-size: 0.8125rem; font-weight: 500; white-space: nowrap; }
+.insight-breakdown > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 10px 16px; font-weight: 600; }
+.insight-breakdown > summary span:last-child { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .insight-breakdown > p { padding: 0 16px; }
 .insight-breakdown dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 9px 16px; border-top: 1px solid var(--line); }
 .insight-plain-list, .insight-ranked-list, .garment-activity-list { display: grid; gap: 8px; margin-top: 8px; font-size: 0.9375rem; }
