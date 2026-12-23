@@ -1,5 +1,5 @@
-const CACHE_NAME = "fit-roulette-v2.2.0";
-const ASSET_VERSION = "2.2.0";
+const CACHE_NAME = "fit-roulette-v2.3.0";
+const ASSET_VERSION = "2.3.0";
 const APP_ASSETS = [
   "./",
   "./index.html",

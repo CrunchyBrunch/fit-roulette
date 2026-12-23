@@ -345,10 +345,10 @@
               for (const sock of sockResolution.choices) {
                 const withoutLayer = uniqueItems([...withoutSocksOrLayer, sock].filter(Boolean));
                 const layerChoices = coverageLayers(withoutLayer, layers, buildAround, context);
-                for (const layer of layerChoices) {
+                for (const upperLayers of layerChoices) {
                   if (attemptedTuples >= tupleLimit) { capped = true; break outer; }
                   attemptedTuples += 1;
-                  const items = uniqueItems([...withoutLayer, layer].filter(Boolean));
+                  const items = [...withoutLayer, ...upperLayers];
                   if (buildAroundId && !items.some((item) => String(item?.id) === buildAroundId)) continue;
                   if (!coverageCompatible(items, occasionId, bottom, neverPairs, banned)) continue;
                   const signature = outfitKey(items.map((item) => item.id));
@@ -388,8 +388,8 @@
       evidenceType: "Current compatibility analysis",
       metadataLimitations: { needsReview: active.filter((item) => item?.review?.status === "needs_review").length, legacyFallback: active.filter((item) => item?.legacyFallback === true).length, unresolvedRecords: countUnresolvedRecords(safeState) },
       limitations: compactStrings([
-        "Uses current inventory, availability, occasion eligibility, pair exclusions, exact bans, belt rules, sock reconciliation, and the released single-layer model.",
-        "Physical layer fit is not modeled.",
+        "Counts available combinations for this occasion, including a mid and an outer layer when the context calls for layers. Pair exclusions, exact bans, belt and sock rules apply.",
+        "Physical layer fit is not modeled from measurements. Garment types give a rough estimate of room. The picker also ranks outfits for the hours ahead.",
         capped ? "Counts for individual Build Around garments are lower bounds and are not classified as zero or few." : "",
         incompleteSockCandidates ? `${incompleteSockCandidates} incomplete sock candidate${incompleteSockCandidates === 1 ? " was" : "s were"} not counted as valid combinations.` : "",
         active.some((item) => item?.review?.status === "needs_review") ? "Some metadata is incomplete." : ""
@@ -485,12 +485,19 @@
     return arrayOrEmpty(occasion?.optionalSlots).some((slot) => arrayOrEmpty(slot?.categories).includes("accessory")) ? [null, ...accessories] : [null];
   }
 
-  function coverageLayers(baseItems, layers, buildAround, context) {
-    const buildIsLayer = buildAround && (buildAround.category === "layer" || (buildAround.category === "top" && !arrayOrEmpty(buildAround.layerRoles).includes("base") && arrayOrEmpty(buildAround.layerRoles).some((role) => ["mid", "outer"].includes(role))));
-    if (buildIsLayer) return [buildAround];
-    const selectedIds = new Set(arrayOrEmpty(baseItems).map((item) => String(item?.id || "")));
-    const eligibleLayers = layers.filter((item) => !selectedIds.has(String(item?.id || "")));
-    return ContextEngine?.shouldConsiderLayer?.(baseItems, context) ? [null, ...eligibleLayers] : [null];
+  // Lazy so the tuple cap also bounds work for closets with many layers.
+  function* coverageLayers(baseItems, layers, buildAround, context) {
+    const held = buildAround && layers.includes(buildAround) && !baseItems.includes(buildAround) ? buildAround : null;
+    yield held ? [held] : [];
+    if (!ContextEngine?.shouldConsiderLayer?.(baseItems, context)) return;
+    const others = layers.filter((item) => item !== held && !baseItems.includes(item));
+    for (let i = 0; i < others.length; i += 1) {
+      if (held) yield [held, others[i]];
+      else {
+        yield [others[i]];
+        for (let j = i + 1; j < others.length; j += 1) yield [others[i], others[j]];
+      }
+    }
   }
 
   function normalizeCoverageContext(value) {

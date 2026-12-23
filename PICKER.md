@@ -1,6 +1,6 @@
 # The picker
 
-How Fit Roulette 2.0 chooses an outfit, where its numbers come from, and what is still unproven.
+How Fit Roulette chooses an outfit, where its numbers come from, and what is still unproven.
 
 | File | Job |
 |---|---|
@@ -23,12 +23,32 @@ None of these, except the worker, touches the page, storage or the network on it
    - A sweater never goes with a hoodie, a flannel or another sweater. Two outer layers never stack.
    - Never-pair rules, bans, occasions and availability hold everywhere, including swaps.
    - If a rule would leave no top, bottoms or shoes at all, the picker uses what exists and says so on screen.
-3. **Layers.** A base, a mid layer and an outer layer. A layer is offered only when the rest is not warm enough, or when it keeps rain off. One layer that comes close beats two.
+3. **Layers.** A base, a mid layer and an outer layer. Extra pieces need a reason such as warmth, rain, wind or a user lock. One layer that comes close beats two.
 4. **Scoring.** Every top, bottom, shoe and layer combination gets a score for color, dress level, pattern, warmth, rest since last worn, and your saved likes. Above 420,000 combinations it scores a shortlist of the best bases and reports `exact: false`.
 5. **Belt, socks, accessory.** Chosen after the outfit is final, to match it.
 6. **Asking again.** Pieces already shown today lose points, so the next outfit really differs.
 
 Warmth is judged twice: with all layers on at the coldest hour, and with layers off at the warmest.
+
+## Ordered layers
+
+Keep a sweater and the picker can put it against the skin or over a tee. Keep a roomy overshirt and it can be a mid under a jacket or go over a flannel. The picker checks the saved roles and the combined bulk of **everything** underneath. Swapping, restoring a pending outfit and generating use the same order. If several orders work, the thinner base and then the thinner mid go first, with stable garment IDs breaking ties. A lone dual-role jacket or coat goes outside. Other lone mid/outer pieces default to mid.
+
+| Type | Space used | Room underneath |
+|---|---:|---:|
+| Standard shirt | 1 | 1 |
+| Flannel | 2 | 1 |
+| Overshirt | 2 | 3 |
+| Sweater or hoodie | 4 | 1 |
+| Jacket | 4 | 5 |
+| Coat | 6 | 6 |
+| Other | 1 for Top, 2 for Layer | 5 |
+
+These are relative design estimates. They encode examples such as a tee plus hoodie fitting under a jacket (1 + 4 ≤ 5). They do not measure a particular garment. A sweater still cannot go with a hoodie or flannel. Two jackets or coats cannot stack, even with custom roles. Duplicate sweaters, hoodies, overshirts and flannels cannot stack either. Use **Never Pair** to exclude a specific tight combination. Prefer Together cannot override a hard rule. A manual log can still describe what someone actually wore.
+
+**When to change.** For the chosen outfit, compare up to four states each hour. Keep both layers, either one, or neither. Exclude banned combinations. On wet hours prefer the best rain protection available on the exposed layer. Use the warmth curve with personal and exposure adjustments, account for wind, charge one point per extra layer and five per change (nine to change underneath the same shell). Keep the cheapest route to each state and show only the changes in the winning route. This avoids repeatedly asking someone to change for small temperature swings. The times are approximate. No usable hourly forecast means no invented timeline.
+
+**Precedents.** [REI](https://www.rei.com/learn/expert-advice/layering-basics.html) describes adjusting insulation separately from weather protection. [Patagonia](https://www.patagonia.com/shop/mens/jackets-vests/hard-shell/hooded/l) describes leaving space underneath shells. [Stylebook](https://www.stylebookapp.com/stories/classic_capsule.html) builds alternatives around one selected garment. [Layercast](https://apps.apple.com/us/app/layercast-what-to-wear-today/id6825788684) describes hourly changes. Those are workflow references. The room table, change costs and predictions here are Fit Roulette heuristics with no validation on real bodies.
 
 ## Where the numbers come from
 
@@ -97,5 +117,5 @@ These people like and dislike things in the same terms the model uses. Real tast
 - No test has used a real closet, a real person's taste or a physical iPhone.
 - The picker knows color names, not shades. Two "blue" shirts look the same to it.
 - Dresses and one-piece outfits do not fit the model.
-- Insights coverage still counts single-layer outfits. It shares the stacking rule but not the new scoring.
+- Insights Coverage checks compatible stacks under preset conditions. It has its own counting budget and does not apply the hourly ranking.
 - The drawing shows a garment's type, color and pattern. It is not a picture of your piece.

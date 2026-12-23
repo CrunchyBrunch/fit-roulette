@@ -224,7 +224,7 @@ async function verifyDisplayAndOffline(browser, url) {
     assert.deepEqual(await storage(page), before);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v2.2.0")).match("./stylist.js?v=2.2.0"))), true);
+    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v2.3.0")).match("./stylist.js?v=2.3.0"))), true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "load" });
     assert.deepEqual(await storage(page), before);

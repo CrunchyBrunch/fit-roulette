@@ -12,7 +12,7 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-    <link rel="stylesheet" href="./styles.css?v=2.2.0">
+    <link rel="stylesheet" href="./styles.css?v=2.3.0">
   </head>
   <body>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAction" type="button" hidden></button></div>
@@ -50,7 +50,10 @@
             <button id="rerollBtn" class="stage-button is-right" type="button" aria-label="Show another outfit" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12a7 7 0 1 1-2.300-5.200L19 9"/><path d="M19 4.500V9h-4.500"/></svg></button>
           </div>
           <p id="generationStatus" class="generation-status" role="status" aria-live="polite"></p>
-          <p id="outfitWhy" class="outfit-why" hidden></p>
+          <div class="outfit-guide">
+            <p id="outfitWhy" class="outfit-why" hidden></p>
+            <button id="layerPlanBtn" class="text-button" type="button" aria-haspopup="dialog" hidden>Layer plan</button>
+          </div>
 
           <div id="resultActions" class="today-actions" hidden>
             <button id="logBtn" class="wear-button" type="button">Wear it</button>
@@ -352,7 +355,7 @@
                 <button id="refreshWeatherBtn" class="row-button" type="button" hidden>Refresh</button>
                 <button id="disableWeatherBtn" class="row-button" type="button" hidden>Turn off automatic weather</button>
               </div>
-              <p class="small-meta">Location is requested only after you choose <strong>Use Current Location</strong>. A rounded position goes straight to Open-Meteo and is never saved.</p>
+              <p class="small-meta">Choose <strong>Use Current Location</strong> once. With permission, Today checks the forecast on open. Your rounded location goes straight to Open-Meteo. Fit Roulette never saves it.</p>
               <p class="provider-attribution"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo</a></p>
             </section>
 
@@ -509,7 +512,7 @@
                 <label><input type="checkbox" name="itemLayerRole" value="mid"><span>Mid</span></label>
                 <label><input type="checkbox" name="itemLayerRole" value="outer"><span>Outer</span></label>
               </div>
-              <p class="small-meta">Category and layer role are separate. A garment can support more than one role.</p>
+              <p class="small-meta">Choose every position that works. Only tops can be a base. If pieces feel tight together, use Matching preferences → Never Pair.</p>
             </fieldset>
 
             <div class="two-column">
@@ -713,6 +716,21 @@
       </div>
     </dialog>
 
+    <dialog id="layerDialog" class="item-dialog sheet" aria-labelledby="layerTitle">
+      <div class="item-form">
+        <div class="dialog-header">
+          <div><h2 id="layerTitle" tabindex="-1">Layer plan</h2><p id="layerIntro" class="small-meta"></p></div>
+          <button id="closeLayerBtn" class="text-button" type="button">Done</button>
+        </div>
+        <div id="layerTimes" role="group" aria-label="Preview a change"></div>
+        <div id="layerLook">
+          <div id="layerFigure" aria-hidden="true"></div>
+          <div id="layerOrder" aria-live="polite" aria-atomic="true"></div>
+        </div>
+        <p class="small-meta">Preview only. Wear it logs the full outfit on Today. Tap a piece there to leave it out.</p>
+      </div>
+    </dialog>
+
     <dialog id="swapDialog" class="item-dialog sheet" aria-labelledby="swapDialogTitle">
       <div id="swapDialogScroll" class="item-form">
         <div class="dialog-header piece-header">
@@ -739,7 +757,10 @@
           <button id="closeAdjustBtn" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
         </div>
         <ol id="hourStrip" class="hour-strip" hidden></ol>
-        <p id="weatherGenerateStatus" class="small-meta"></p>
+        <div>
+          <p id="weatherGenerateStatus" class="small-meta" role="status"></p>
+          <button id="enableForecastBtn" class="primary-button" type="button" hidden>Use Current Location</button>
+        </div>
         <div class="context-controls">
             <label class="field">
               <span>Use</span>
@@ -839,19 +860,19 @@
     <script>
       // Register before application initialization so an older cached bundle can upgrade safely.
       if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-        navigator.serviceWorker.register("./sw.js?v=2.2.0", { updateViaCache: "none" }).catch(() => {});
+        navigator.serviceWorker.register("./sw.js?v=2.3.0", { updateViaCache: "none" }).catch(() => {});
       }
     </script>
-    <script src="./garments.js?v=2.2.0" defer></script>
-    <script src="./context-engine.js?v=2.2.0" defer></script>
-    <script src="./smart-closet.js?v=2.2.0" defer></script>
-    <script src="./insights.js?v=2.2.0" defer></script>
-    <script src="./manual-slots.js?v=2.2.0" defer></script>
-    <script src="./replay.js?v=2.2.0" defer></script>
-    <script src="./history.js?v=2.2.0" defer></script>
-    <script src="./stylist.js?v=2.2.0" defer></script>
-    <script src="./signals.js?v=2.2.0" defer></script>
-    <script src="./art.js?v=2.2.0" defer></script>
-    <script src="./app.js?v=2.2.0" defer></script>
+    <script src="./garments.js?v=2.3.0" defer></script>
+    <script src="./context-engine.js?v=2.3.0" defer></script>
+    <script src="./smart-closet.js?v=2.3.0" defer></script>
+    <script src="./insights.js?v=2.3.0" defer></script>
+    <script src="./manual-slots.js?v=2.3.0" defer></script>
+    <script src="./replay.js?v=2.3.0" defer></script>
+    <script src="./history.js?v=2.3.0" defer></script>
+    <script src="./stylist.js?v=2.3.0" defer></script>
+    <script src="./signals.js?v=2.3.0" defer></script>
+    <script src="./art.js?v=2.3.0" defer></script>
+    <script src="./app.js?v=2.3.0" defer></script>
   </body>
 </html>

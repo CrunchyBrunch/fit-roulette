@@ -90,7 +90,7 @@ Canonical colors may retain existing visual treatment, but every count is textua
 
 Coverage runs only after explicit user action. Inputs are occasion, a local preset context assumption, and an optional eligible Build Around garment. No location or provider request is made.
 
-The analysis uses currently available and occasion-eligible garments, base-top role eligibility, released semantic compatibility, Prefer Together/Never Pair records, exact bans, belt policy, footwear/sock reconciliation, the single optional-layer model, explicit context, and Build Around eligibility. Item preference affects generator ranking but is not a hard validity rule. Physical layer bulk, ordered multilayer fit, laundry state, and subjective fit are not modeled.
+The analysis uses currently available and occasion-eligible garments, base-top role eligibility, released semantic compatibility, Prefer Together/Never Pair records, exact bans, belt policy, footwear/sock reconciliation, explicit context and Build Around eligibility. When the preset calls for layering, Coverage checks zero, one and two extra pieces with the picker's [ordered fit estimate](PICKER.md#ordered-layers). A held layer counts even in neutral conditions. Each distinct set of IDs counts once. Item preference affects generator ranking but is not a hard validity rule. The count does not predict hourly wear, measured room, comfort or which outfit will win.
 
 Candidate tuples are visited in stable ID order. The hard budget is 50,000 tuples per run:
 
@@ -124,4 +124,4 @@ Empty, no-history, sparse, all-archived, broken-reference, custom-color, context
 - `Some older records may have been normalized as generated.`
 - `Not logged in this range.`
 
-Calendar History, shopping recommendations, saved analytics, physical layer compatibility and analytics-driven generation remain outside this release.
+Shopping recommendations, saved analytics and analytics-driven generation remain outside this release.

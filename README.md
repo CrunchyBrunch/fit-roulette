@@ -2,13 +2,19 @@
 
 Fit Roulette is a free, static, local-first outfit picker PWA. It uses vanilla HTML, CSS, and JavaScript, stores closet data in `localStorage`, and works without a backend, account, paid API, or database server.
 
-Current release: **2.2.0 - Outfit Calendar**
+Current release: **2.3.0 - Layer Plan**
+
+Open **Today → Add weather → Use Current Location** once and allow location. With permission, Today checks the weather when you open the app and reuses it as you try outfits. If you already have automatic weather on, there is nothing to set up.
+
+Tap **Layer plan** beside a layered outfit. You might start in a tee, hoodie and shell, take both layers off at lunch, then put just the shell back on for rain. Tap each change to preview what to wear and carry. Without hourly weather you still get the dressing order. **Wear it** logs the whole outfit shown on Today. Tap a piece and choose **Leave it out** before logging to exclude it.
+
+Fit is an estimate. If a particular hoodie is too bulky under your jacket, edit it and choose **Matching preferences → Never Pair → Layer**. [How the estimate works](PICKER.md#ordered-layers) · [Synthetic examples](design/layers/README.md)
 
 **History** opens on the latest logged month. Tap any day to see its outfits. Tap the month to jump across years, or choose **List view** to skip the calendar. Search by garment or color across all dates. Tap a piece on a result to find that exact garment, then another to find outfits with both. Remove a filter with its ×. Open **Local dates** to revisit a trip in another time zone. See [History](HISTORY.md) for the date rules.
 
 Insights opens with **Closet Replay**: a transparent Closet Score, actual logged one-piece variations, a descriptive Closet Personality and a last-seven-local-days observation. The score measures overlap between distinct logged top/bottom/shoe trios, not wardrobe quality. It needs at least three trios across three local days. Inventory size and repeated logs do not add points. See [INSIGHTS.md](INSIGHTS.md) for definitions and evidence limits.
 
-Replay is local and read-only. Inventory/activity summaries are under “Your closet right now”; deeper evidence, Current Coverage and Closet Evaluation remain available. The picker, storage schema and matching behavior are unchanged.
+Replay is local and read-only. Inventory and activity summaries are under “Your closet right now”. Current Coverage and Closet Evaluation remain available.
 
 Open the app and one outfit is waiting, drawn in your clothes' real colors and dressed for the whole day. Tap **Wear it**, or tap why not: too warm, too cold, in the wash, too dressy, too casual, don't like it. Swipe for another. Tap any piece to keep it, swap it, wash it or leave it out.
 
@@ -76,7 +82,7 @@ The app uses relative paths (`./index.html`, `icons/...`, `app.js`, `styles.css`
 ## Update The App
 
 1. Edit the static files.
-2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.2.0`.
+2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.3.0`.
 3. Commit and push.
 4. Open the deployed app once while online so the service worker can cache the new version.
 
@@ -102,7 +108,7 @@ Open **History → Insights** to compare logged outfits. Choose **Next** or **Pr
 
 Logged Activity defaults to All logged history and offers transient 30-day and 90-day ranges. Multiple records on one date are multiple logged outfits but one logged day. Snapshot metadata is preferred for historical analysis; the current garment is only a fallback when a usable saved snapshot is absent, and unresolved references remain visible evidence. Invalid and future dates are flagged and excluded from time calculations without changing the saved date. Generated, viewed, rerolled, or suggested outfits receive no logged-use credit unless a history record exists.
 
-Current Coverage reuses the released availability, occasion, compatibility, pair-rule, exact-ban, belt, sock, single-layer, context, and Build Around rules. It deterministically evaluates at most 50,000 candidate tuples. Results within the budget are exact; a larger search stops and reports `At least N valid combinations` plus `Analysis capped for performance`, without extrapolation or random sampling. Coverage never recommends a purchase and never changes generation. Closet Evaluation composes the same evidence into optional cards with no grade, score, user comparison, or purchasing pressure.
+Current Coverage checks availability, occasion, compatibility, pair rules, exact bans, belts, socks, ordered layers, preset context and Build Around. It evaluates at most 50,000 candidate tuples. Results within the budget are exact. A larger search stops and reports `At least N valid combinations` plus `Analysis capped for performance`, without extrapolation or random sampling. Coverage never recommends a purchase and never changes generation. Closet Evaluation composes the same evidence into optional cards with no grade, score, user comparison, or purchasing pressure.
 
 All analysis remains local. Insights does not request location, call Open-Meteo, send telemetry, load external analytics, or invoke an external model. Metric contracts, provenance, limitations, privacy guarantees, and deferred scope are documented in [`INSIGHTS.md`](INSIGHTS.md).
 
@@ -112,7 +118,7 @@ Weather is optional. The app works with no location, no network and no forecast,
 
 With the local forecast on, the app asks Open-Meteo for current conditions and the next two days of hourly feels-like temperature, rain chance, rain, snow and wind. Today uses the hours you will be out: 7 am to 9 pm, or the next four hours in the evening. The forecast stays useful for 12 hours, so an outfit is ready in the afternoon with no signal. Readings of current conditions keep their older limits: fresh for 60 minutes, stale for 6 hours.
 
-`Use Current Location` in Settings is the only action that asks for permission. The app rounds coordinates to two decimals, sends them straight to Open-Meteo, and never stores them. A successful refresh waits 15 minutes before the next one; a failed refresh waits 30 seconds. There is no background polling. Picking an outfit never waits on the network when a usable forecast is saved. If new weather makes an outfit you have not touched wrong, the app replaces it and says so.
+Choose `Use Current Location` on Today or in Settings to opt in. The app rounds coordinates to two decimals, sends them straight to Open-Meteo, and never stores them. Today reuses readings under 15 minutes old across launches and rerolls. Older readings refresh in the foreground while saved weather stays available. A failed attempt backs off for 30 seconds in that session. There is no background polling. If a browser requires permission again, use the same control. If new weather makes an untouched outfit unsuitable, the app can replace it and says so. Edits and logged outfits stay put.
 
 The weather pill on Today opens the hours ahead and one-day changes: your own temperature and conditions, warmer or colder than reported, indoors or outdoors, expecting rain, or ignore weather. These are not saved as preferences.
 
@@ -132,7 +138,7 @@ Protected originals listed by the app are browser-local recovery values, not fil
 
 The app uses the storage key `fitRoulette.v1`. This user-data key is independent from the visible app release version. Context Engine uses internal schema version `5` without changing that key. Before schema-4 primary data is replaced, the exact raw value is stored once at `fitRoulette.v1.recovery.schema5`. The earlier `fitRoulette.v1.recovery.schema4` protected original is never overwritten. Later confirmed schema 1-4 imports receive an additional protected-original key when the schema-5 slot already contains a different payload. Migration and validation happen in memory, and the primary key is written only after required recovery succeeds. Unsupported future schemas, malformed data, and prohibited location fields leave the primary untouched and open in a protected, read-only state.
 
-Schema-v5 garments retain every schema-v4 field and add independent eligible layer roles (`Base`, `Mid`, `Outer`) plus structured rain and wind protection (`Unspecified`, `None`, `Light`, `Protective`). A garment may have more than one role, and eligible Top-category garments such as sweaters can serve as a Mid layer without changing category. Warmth remains the finite `Unspecified` through `Very warm` scale and is interpreted as a compositional contribution across the selected outfit. Category/subtype, style pair rules, layer role, warmth, and physical fit are separate concerns; physical bulk compatibility and ordered multi-layer sequences remain deferred. Unsupported colors and imported metadata remain preserved.
+Schema-v5 garments retain every schema-v4 field and add independent eligible layer roles (`Base`, `Mid`, `Outer`) plus structured rain and wind protection (`Unspecified`, `None`, `Light`, `Protective`). A garment may have more than one role, and eligible Top-category garments such as sweaters can serve as a Mid layer without changing category. Warmth remains the finite `Unspecified` through `Very warm` scale. The ordered fit estimate uses garment type and saved roles independently of warmth. Unsupported colors and imported metadata remain preserved.
 
 To back up:
 
@@ -157,7 +163,7 @@ When a confirmed schema 1-4 backup is imported, the schema-5 app stores the exac
 
 1. Deploy the app to an HTTPS URL, such as GitHub Pages.
 2. Open the deployed URL in Safari on iPhone.
-3. Open Settings and confirm the app displays version `2.2.0`.
+3. Open Settings and confirm the app displays version `2.3.0`.
 4. If an older Fit Roulette icon is already installed, remove that Home Screen copy before reinstalling; iOS may retain its old icon.
 5. Return to Safari, tap the Share button, then tap `Add to Home Screen`.
 6. Confirm the name `Fit Roulette` and add it.
@@ -172,7 +178,7 @@ Launch the new Home Screen icon once while online. It should open as a standalon
 - `sw.js` caches the static app shell and serves `index.html` for navigation while offline.
 - Closet and normalized context data stay local to the browser through `localStorage`; opt-in coordinates are sent directly to Open-Meteo and are never stored by Fit Roulette.
 
-The v2.2.0 release uses service-worker cache `fit-roulette-v2.2.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
+The v2.3.0 release uses service-worker cache `fit-roulette-v2.3.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
 
 ## Verify
 

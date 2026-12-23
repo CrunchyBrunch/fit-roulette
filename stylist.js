@@ -156,12 +156,17 @@
     if (rule.wet) {
       if (kind === "shoes") score += { preferred: 8, okay: 4 }[item.rainPolicy] || 0;
       if (kind === "shoes" && rule.snow && item.subtype === "boots") score += 10;
-      if (kind === "shell" || kind === "mid") score += { protected: 12, light: 6, none: -4 }[item.rainProtection] || 0;
     }
     if (kind === "shell" || kind === "mid") score -= LAYER_COST;
     if (kind === "shell" && rule.coldC > 10 && Garments.cloOf(item) > 0.5) score -= 10;
-    if (rule.windy && kind === "shell") score += { protected: 5, light: 2 }[item.windProtection] || 0;
     return score;
+  }
+
+  // A jacket covers the clothes beneath it. Never count their protection twice.
+  function protection(item, rule) {
+    const rain = rule.wet ? { protected: 12, light: 6, none: -4 }[item?.rainProtection] || 0 : 0;
+    const wind = rule.windy ? { protected: 5, light: 2 }[item?.windProtection] || 0 : 0;
+    return rain + wind;
   }
 
   // Cold is judged with every layer on at the coldest hour. Heat is judged
@@ -175,12 +180,12 @@
 
   // A layer is only offered when the rest of the outfit is not warm enough
   // without it, or when it keeps the rain off.
-  function layerWanted(base, midClo, shellClo, keepsDry, need) {
+  function layerWanted(base, midClo, shellClo, protects, need) {
     if (!midClo && !shellClo) return true;
     // One layer that comes close beats two.
     if (midClo && shellClo && base + shellClo >= need.cold - 0.3) return false;
-    if (shellClo) return keepsDry || base + midClo < need.cold - (midClo ? 0.2 : 0.08);
-    return base < need.cold - 0.08;
+    if (shellClo) return protects || base + midClo < need.cold - (midClo ? 0.2 : 0.08);
+    return protects || base < need.cold - 0.08;
   }
 
   function needOf(rule, shift) {
@@ -189,6 +194,52 @@
       cold: Math.max(0.2, needFor(rule.coldC) - (rule.indoors ? 0.25 : 0) + shift),
       warm: Math.max(0.2, needFor(warmest) + shift)
     };
+  }
+
+  // The outfit is fixed. Find the least disruptive way to wear its layers
+  // across the forecast. Four possible states per hour, at most 16 transitions.
+  // No new garment, location, stored event or guessed clock time.
+  function layerPlan(outfit, day, shift = 0, bannedCombos = []) {
+    const layers = [outfit.midId, outfit.shellId].map((id) => outfit.items.find((item) => item.id === id)).filter(Boolean);
+    if (!layers.length) return [];
+    if (!day?.hours?.length) return [{ wear: layers, carry: [], hour: null, feelsC: day?.coldC, wet: day?.wet }];
+    const banned = new Set(bannedCombos.map((combo) => combo.itemIds.map(String).sort().join("|")));
+    const options = [];
+    for (let mask = 0; mask < (1 << layers.length); mask += 1) {
+      const wear = layers.filter((_, i) => mask & (1 << i));
+      const carry = layers.filter((item) => !wear.includes(item));
+      const items = outfit.items.filter((item) => !carry.includes(item));
+      if (banned.size && (banned.has(signatureOf(items))
+        || banned.has(signatureOf(items.filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category)))))) continue;
+      const clo = wear.reduce((sum, item) => sum + Garments.cloOf(item), outfit.baseClo);
+      options.push({ wear, carry, clo, outside: wear.at(-1) });
+    }
+    let paths = [{ cost: 0, steps: [] }];
+    for (const hour of day.hours) {
+      const rule = rules({ ...hour, coldC: hour.feelsC, warmC: hour.feelsC, exposure: day.exposure }, outfit.occasion);
+      const need = needOf(rule, shift).cold;
+      const rainCover = (item) => ({ light: 1, protected: 2 }[item?.rainProtection] || 0);
+      const bestRain = hour.wet ? Math.max(...options.map((option) => rainCover(option.outside))) : 0;
+      paths = options.map(({ wear, carry, clo, outside }) => {
+        if (rainCover(outside) < bestRain) return null;
+        const cost = warmthCost(clo, clo, { cold: need, warm: need }) + wear.length
+          - (rule.windy ? protection(outside, { windy: true }) : 0);
+        let best = null;
+        for (const path of paths) {
+          const last = path.steps.at(-1);
+          const changed = last && last.wear !== wear;
+          // Changing a mid under a shell means taking the shell off and back on.
+          const underShell = changed && outside && last.wear.at(-1) === outside;
+          const total = path.cost + cost + (changed ? (underShell ? 9 : 5) : 0);
+          if (!best || total < best.cost) {
+            const step = { hour: hour.hour, feelsC: hour.feelsC, wet: hour.wet, wear, carry };
+            best = { cost: total, steps: !last || changed ? [...path.steps, step] : path.steps };
+          }
+        }
+        return best;
+      }).filter(Boolean);
+    }
+    return paths.sort((a, b) => a.cost - b.cost)[0]?.steps || [];
   }
 
   // Repeats are judged by the main pieces. New socks do not make a new outfit.
@@ -272,8 +323,7 @@
     if (request.lockedId && !locked) return failure("locked");
     const context = buildContext(request, now);
     const lockedRole = locked ? Garments.roles(locked) : null;
-    const mustMid = Boolean(lockedRole?.mid && !lockedRole.base);
-    const mustShell = Boolean(lockedRole?.shell);
+    const lockedUpper = locked && ["layer", "top"].includes(locked.category);
 
     const notices = [];
     // A bottom that needs a belt is out when no belt can go with it. Shoes that
@@ -282,10 +332,9 @@
     const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item);
     const sockless = (item) => item.category === "shoes" && item.subtype !== "sandals" && !wearableWith("socks", item);
     const choices = (kind, required) => {
-      if (locked && ((kind === "mid" && mustMid) || (kind === "shell" && mustShell)
-        || (!["mid", "shell"].includes(kind) && fillsSlot(locked, kind)))) return [locked];
+      if (locked && !lockedUpper && fillsSlot(locked, kind)) return [locked];
       const pool = usable.filter((item) => fillsSlot(item, kind) && !beltless(item));
-      const fit = pool.filter((item) => !unfit(item, rule));
+      const fit = pool.filter((item) => item === locked || !unfit(item, rule));
       if (fit.length || !required) return fit;
       // Say so when nothing in this slot suits the day. Never hide it.
       if (pool.length) notices.push({ code: unfit(pool[0], rule), slot: kind });
@@ -295,16 +344,15 @@
     const bottoms = choices("bottom", true);
     const shoes = choices("shoes", true);
     // With no weather to go on, adding layers would be a guess.
-    const layering = rule.known || rule.wet;
-    const mids = layering || mustMid ? choices("mid", false) : [];
-    const shells = layering || mustShell ? choices("shell", false) : [];
+    const layering = rule.known || rule.wet || rule.windy;
+    const mids = layering ? choices("mid", false) : (lockedRole?.mid ? [locked] : []);
+    const shells = layering ? choices("shell", false) : (lockedRole?.shell ? [locked] : []);
     const missing = [["top", tops], ["bottom", bottoms], ["shoes", shoes]].filter(([, list]) => !list.length).map(([slot]) => slot);
     if (missing.length) return failure("missing", { missing });
 
-    const layers = [];
-    if (!mustMid && !mustShell) layers.push([null, null]);
-    if (!mustShell) mids.forEach((mid) => layers.push([mid, null]));
-    if (!mustMid) shells.forEach((shell) => layers.push([null, shell]));
+    const layers = [[null, null]];
+    mids.forEach((mid) => layers.push([mid, null]));
+    shells.forEach((shell) => layers.push([null, shell]));
     mids.forEach((mid) => shells.forEach((shell) => {
       if (mid.id !== shell.id && !neverPair(mid, shell, context) && !Garments.cannotStack(mid, shell)) layers.push([mid, shell]);
     }));
@@ -337,25 +385,49 @@
       }
     }
 
-    let cores = [];
-    for (const t of T) for (const b of B) for (const s of S) {
-      const score = pair[t * size + b] + pair[t * size + s] + pair[b * size + s];
-      if (score > -1e5) cores.push({ t, b, s, score: score + all[t].solo + all[b].solo + all[s].solo });
-    }
-    const L = layers.map(([midItem, shellItem]) => {
+    // Compute fit once per upper stack, outside the bottoms × shoes search.
+    // Holding a multi-role piece pins its identity, not its position.
+    const byTop = T.map(() => []);
+    for (const [midItem, shellItem] of layers) {
       const mid = midItem ? midIndex.get(midItem) : -1;
       const shell = shellItem ? shellIndex.get(shellItem) : -1;
-      return {
+      const outside = shellItem || midItem;
+      const cover = protection(outside, rule);
+      const layer = {
         mid, shell,
-        score: (mid >= 0 ? all[mid].solo : 0) + (shell >= 0 ? all[shell].solo : 0) + (mid >= 0 && shell >= 0 ? pair[mid * size + shell] : 0),
+        score: cover + (mid >= 0 ? all[mid].solo : 0) + (shell >= 0 ? all[shell].solo : 0) + (mid >= 0 && shell >= 0 ? pair[mid * size + shell] : 0),
         midClo: mid >= 0 ? all[mid].clo : 0,
         shellClo: shell >= 0 ? all[shell].clo : 0,
-        held: mid >= 0 && mustMid ? "mid" : (shell >= 0 && mustShell ? "shell" : ""),
-        keepsDry: rule.wet && shell >= 0 && ["light", "protected"].includes(all[shell].item.rainProtection)
+        held: locked && midItem === locked ? "mid" : (locked && shellItem === locked ? "shell" : ""),
+        protects: cover > 0 && outside !== locked
       };
-    });
-    const exact = cores.length * L.length <= MAX_EXACT;
-    if (!exact) cores = cores.sort((x, y) => y.score - x.score).slice(0, Math.max(400, Math.floor(MAX_EXACT / L.length)));
+      for (const t of T) {
+        const top = all[t].item;
+        if (lockedUpper && top !== locked && !layer.held) continue;
+        if ((mid >= 0 && pair[t * size + mid] < -1e5) || (shell >= 0 && pair[t * size + shell] < -1e5)) continue;
+        const stack = Garments.stackOf([top, midItem, shellItem].filter(Boolean));
+        if (stack && stack.top === top && stack.mid === midItem && stack.shell === shellItem) byTop[t].push(layer);
+      }
+    }
+
+    let cores = [];
+    let combinations = 0;
+    for (const t of T) for (const b of B) for (const s of S) {
+      const score = pair[t * size + b] + pair[t * size + s] + pair[b * size + s];
+      if (score <= -1e5 || !byTop[t].length) continue;
+      cores.push({ t, b, s, score: score + all[t].solo + all[b].solo + all[s].solo });
+      combinations += byTop[t].length;
+    }
+    const exact = combinations <= MAX_EXACT;
+    if (!exact) {
+      cores.sort((x, y) => y.score - x.score);
+      let remaining = MAX_EXACT;
+      cores = cores.filter(({ t }) => {
+        if (remaining <= 0) return false;
+        remaining -= byTop[t].length;
+        return true;
+      });
+    }
 
     const limits = request.limits || {};
     const dressLimited = limits.maxFormality !== undefined || limits.minFormality !== undefined;
@@ -365,8 +437,9 @@
     let overLimit = 0;
     for (const { t, b, s, score: coreScore } of cores) {
       const base = all[t].clo + all[b].clo + all[s].clo + Garments.UNDERWEAR_CLO + 0.03;
-      for (const { mid, shell, score: layerScore, midClo, shellClo, held, keepsDry } of L) {
-        if (!layerWanted(base, held === "mid" ? 0 : midClo, held === "shell" ? 0 : shellClo, keepsDry, need)) continue;
+      for (const { mid, shell, score: layerScore, midClo, shellClo, held, protects } of byTop[t]) {
+        const fixed = held === "mid" ? midClo : (held === "shell" ? shellClo : 0);
+        if (!layerWanted(base + fixed, held === "mid" ? 0 : midClo, held === "shell" ? 0 : shellClo, protects, need)) continue;
         let score = coreScore + layerScore;
         if (mid >= 0) score += pair[t * size + mid] + pair[b * size + mid] + pair[s * size + mid];
         if (shell >= 0) score += pair[t * size + shell] + pair[b * size + shell] + pair[s * size + shell];
@@ -550,14 +623,9 @@
     const bottom = items.filter((item) => item.category === "bottom");
     const shoes = items.filter((item) => item.category === "shoes");
     const uppers = items.filter((item) => ["top", "layer"].includes(item.category));
-    const shells = uppers.filter((item) => Garments.roles(item).shell);
-    if (bottom.length > 1 || shoes.length > 1 || uppers.length > 3 || shells.length > 1) return null;
-    const rest = uppers.filter((item) => item !== shells[0]);
-    const tops = rest.filter((item) => Garments.roles(item).base).sort((a, b) => Number(Garments.roles(a).mid) - Number(Garments.roles(b).mid));
-    const top = tops[0] || null;
-    const others = rest.filter((item) => item !== top);
-    if (others.length > 1 || (others[0] && !Garments.roles(others[0]).mid)) return null;
-    return { top, mid: others[0] || null, shell: shells[0] || null, bottom: bottom[0] || null, shoes: shoes[0] || null };
+    const stack = Garments.stackOf(uppers);
+    if (bottom.length > 1 || shoes.length > 1 || !stack) return null;
+    return { ...stack, bottom: bottom[0] || null, shoes: shoes[0] || null };
   }
 
   // Score one fixed set of items. Returns null when a hard rule forbids it.
@@ -567,7 +635,9 @@
     const now = request.now === undefined ? Date.now() : request.now;
     const occasion = OCCASIONS[request.occasion];
     const slots = assign(items);
-    if (!occasion || !slots) return null;
+    if (!occasion || !slots || !slots.bottom || !slots.shoes) return null;
+    if (items.some((item) => item.status !== "available" || !item.occasions.includes(request.occasion))) return null;
+    if (request.lockedId && !items.some((item) => item.id === request.lockedId)) return null;
     const rule = rules(request.day, request.occasion);
     const context = buildContext(request, now);
     for (let i = 0; i < items.length; i += 1) for (let j = i + 1; j < items.length; j += 1) {
@@ -591,6 +661,8 @@
       if (!["mid", "shell"].includes(kind)) base += Garments.cloOf(item);
     });
     const full = base + Garments.cloOf(slots.mid) + Garments.cloOf(slots.shell);
+    score += protection(slots.shell || slots.mid, rule);
+    if (rule.wet && !slots.shell && !slots.mid) score -= 4;
     score -= warmthCost(full, base, needOf(rule, request.warmthShift || 0));
     const core = entries.map(([, item]) => item);
     if (belt && slots.shoes) score += beltMatch(belt, slots.shoes) * 0.3;
@@ -668,7 +740,7 @@
   }
 
   return {
-    OCCASIONS, TASTE_LIMIT, needFor, needOf, rules, unfit, colorHarmony, itemHarmony, pick, next, alternatives, evaluate, assign,
+    OCCASIONS, TASTE_LIMIT, needFor, needOf, rules, unfit, colorHarmony, itemHarmony, pick, next, alternatives, evaluate, assign, layerPlan,
     tasteFeatures, tasteOf, historyIndex, localDay, pairKey, signatureOf, hash, beltMatch, sockMatch
   };
 });

@@ -99,11 +99,9 @@
     const saved = Array.isArray(item?.layerRoles) ? item.layerRoles : [];
     const upper = ["top", "layer"].includes(item?.category);
     const base = item?.category === "top" && (saved.includes("base") || !saved.length);
-    const outerCapable = upper && saved.includes("outer");
-    // A shell goes over a mid layer. Hoodies and overshirts never do.
-    const shell = outerCapable && (["jacket", "coat"].includes(item.subtype) || !saved.includes("mid"));
-    const layer = upper && (saved.includes("mid") || outerCapable || (item.category === "layer" && !saved.length));
-    return { base, shell, mid: layer && !shell, layer };
+    const shell = upper && saved.includes("outer");
+    const mid = upper && (saved.includes("mid") || (item.category === "layer" && !saved.length));
+    return { base, shell, mid, layer: mid || shell };
   }
 
   // Physical stacking limits. These hold for the picker, swaps and coverage.
@@ -111,8 +109,47 @@
     const kinds = [a?.subtype, b?.subtype];
     const has = (kind) => kinds.includes(kind);
     if (has("sweater") && (has("hoodie") || has("flannel"))) return true;
-    return kinds[0] === kinds[1] && ["sweater", "hoodie", "coat", "flannel"].includes(kinds[0]);
+    if (kinds.every((kind) => ["jacket", "coat"].includes(kind))) return true;
+    return kinds[0] === kinds[1] && ["sweater", "hoodie", "overshirt", "flannel"].includes(kinds[0]);
   }
 
-  return { CLO, UNDERWEAR_CLO, COLOR_HEX, cloOf, canonicalColor, hexFor, lch, hexToOklch, roles, cannotStack };
+  // Relative space occupied and room underneath, not measurements or clo.
+  // A jacket can take a tee + hoodie. An overshirt can take a tee + flannel,
+  // but not a sweater. Never Pair can rule out a particular real-world fit.
+  const BULK = new Map([["flannel", 2], ["overshirt", 2], ["sweater", 4], ["hoodie", 4], ["jacket", 4], ["coat", 6]]);
+  const ROOM = new Map([["flannel", 1], ["overshirt", 3], ["sweater", 1], ["hoodie", 1], ["jacket", 5], ["coat", 6]]);
+  const bulk = (item) => item ? BULK.get(item.subtype) ?? (item.category === "layer" ? 2 : 1) : 0;
+  const room = (item) => ROOM.get(item.subtype) ?? (item.subtype === "other" ? 5 : 1);
+
+  // Resolve a set once, independent of the order saved by swaps or imports.
+  // Try thinner bases first, then the least bulky mid. Never let the order
+  // of wardrobe entries decide which of two flexible pieces is on the skin.
+  function stackOf(uppers) {
+    if (uppers.length > 3 || new Set(uppers.map((item) => item.id)).size !== uppers.length) return null;
+    for (let i = 0; i < uppers.length; i += 1) for (let j = 0; j < i; j += 1) {
+      if (cannotStack(uppers[i], uppers[j])) return null;
+    }
+    const ordered = [...uppers].sort((a, b) => bulk(a) - bulk(b) || (a.id < b.id ? -1 : 1));
+    for (const top of ordered) {
+      if (!roles(top).base) continue;
+      const rest = ordered.filter((item) => item !== top);
+      if (!rest.length) return { top, mid: null, shell: null };
+      if (rest.length === 1) {
+        const [item] = rest;
+        const role = roles(item);
+        if (bulk(top) > room(item)) continue;
+        if (role.mid && !(role.shell && ["jacket", "coat"].includes(item.subtype))) return { top, mid: item, shell: null };
+        if (role.shell) return { top, mid: null, shell: item };
+        continue;
+      }
+      for (const mid of rest) {
+        const shell = rest.find((item) => item !== mid);
+        if (roles(mid).mid && roles(shell).shell && bulk(top) <= room(mid)
+          && bulk(top) + bulk(mid) <= room(shell)) return { top, mid, shell };
+      }
+    }
+    return null;
+  }
+
+  return { CLO, UNDERWEAR_CLO, COLOR_HEX, cloOf, canonicalColor, hexFor, lch, hexToOklch, roles, cannotStack, stackOf };
 });
