@@ -2,11 +2,13 @@
 
 Fit Roulette is a free, static, local-first outfit picker PWA. It uses vanilla HTML, CSS, and JavaScript, stores closet data in `localStorage`, and works without a backend, account, paid API, or database server.
 
-Current release: **2.1.0 - Closet Replay**
+Current release: **2.2.0 - Outfit Calendar**
+
+**History** opens on the latest logged month. Tap any day to see its outfits. Tap the month to jump across years, or choose **List view** to skip the calendar. Search by garment or color across all dates. Tap a piece on a result to find that exact garment, then another to find outfits with both. Remove a filter with its ×. Open **Local dates** to revisit a trip in another time zone. See [History](HISTORY.md) for the date rules.
 
 Insights opens with **Closet Replay**: a transparent Closet Score, actual logged one-piece variations, a descriptive Closet Personality and a last-seven-local-days observation. The score measures overlap between distinct logged top/bottom/shoe trios, not wardrobe quality. It needs at least three trios across three local days. Inventory size and repeated logs do not add points. See [INSIGHTS.md](INSIGHTS.md) for definitions and evidence limits.
 
-Replay is local and read-only. Inventory/activity summaries are under “Your closet right now”; deeper evidence, Current Coverage and Closet Evaluation remain available. History, picker, storage schema and matching behavior are unchanged.
+Replay is local and read-only. Inventory/activity summaries are under “Your closet right now”; deeper evidence, Current Coverage and Closet Evaluation remain available. The picker, storage schema and matching behavior are unchanged.
 
 Open the app and one outfit is waiting, drawn in your clothes' real colors and dressed for the whole day. Tap **Wear it**, or tap why not: too warm, too cold, in the wash, too dressy, too casual, don't like it. Swipe for another. Tap any piece to keep it, swap it, wash it or leave it out.
 
@@ -41,6 +43,7 @@ If Python is not available, any static file server works.
    - `insights.js`
    - `manual-slots.js`
    - `replay.js`
+   - `history.js`
    - `garments.js`
    - `stylist.js`
    - `signals.js`
@@ -73,7 +76,7 @@ The app uses relative paths (`./index.html`, `icons/...`, `app.js`, `styles.css`
 ## Update The App
 
 1. Edit the static files.
-2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.1.0`.
+2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.2.0`.
 3. Commit and push.
 4. Open the deployed app once while online so the service worker can cache the new version.
 
@@ -154,7 +157,7 @@ When a confirmed schema 1-4 backup is imported, the schema-5 app stores the exac
 
 1. Deploy the app to an HTTPS URL, such as GitHub Pages.
 2. Open the deployed URL in Safari on iPhone.
-3. Open Settings and confirm the app displays version `2.1.0`.
+3. Open Settings and confirm the app displays version `2.2.0`.
 4. If an older Fit Roulette icon is already installed, remove that Home Screen copy before reinstalling; iOS may retain its old icon.
 5. Return to Safari, tap the Share button, then tap `Add to Home Screen`.
 6. Confirm the name `Fit Roulette` and add it.
@@ -169,7 +172,7 @@ Launch the new Home Screen icon once while online. It should open as a standalon
 - `sw.js` caches the static app shell and serves `index.html` for navigation while offline.
 - Closet and normalized context data stay local to the browser through `localStorage`; opt-in coordinates are sent directly to Open-Meteo and are never stored by Fit Roulette.
 
-The v2.1.0 release uses service-worker cache `fit-roulette-v2.1.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
+The v2.2.0 release uses service-worker cache `fit-roulette-v2.2.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
 
 ## Verify
 

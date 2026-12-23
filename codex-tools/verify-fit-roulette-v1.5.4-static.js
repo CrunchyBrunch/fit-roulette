@@ -28,7 +28,7 @@ assert(!html.includes("fit-roulette-v1.5.3"));
 
 console.log(JSON.stringify({
   ok: true,
-  appVersion: "2.1.0",
+  appVersion: "2.2.0",
   schemaVersion: 5,
   colorControls: ["primary", "secondary"],
   focusPolicy: "programmatic-title-with-keyboard-indicator",

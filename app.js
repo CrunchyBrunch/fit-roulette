@@ -2,7 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "2.1.0";
+  const APP_VERSION = "2.2.0";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
@@ -187,6 +187,8 @@
   let loggedAt = -Infinity;
   let manualSelectedItemIds = new Set();
   let manualItemSearch = "";
+  let historyView = null;
+  let historyEditorDay = "";
   let editingHistoryId = null;
   let historyEditorBaseline = "";
   let historyEditorOriginalRecord = null;
@@ -302,10 +304,13 @@
     });
     $("#clearSignalsBtn").addEventListener("click", clearSignals);
     $("#todayLoggedNotice").addEventListener("click", (event) => {
-      if (event.target.closest("[data-today-log-id]")) setActiveScreen("history");
+      if (event.target.closest("[data-today-log-id]")) {
+        historyView?.reset();
+        setActiveScreen("history");
+      }
     });
     $("#manualLogGenerateBtn").addEventListener("click", (event) => openManualLogDialog({ invoker: event.currentTarget }));
-    $("#manualLogHistoryBtn").addEventListener("click", (event) => openManualLogDialog({ invoker: event.currentTarget }));
+    $("#manualLogHistoryBtn").addEventListener("click", (event) => openManualLogDialog({ invoker: event.currentTarget, day: historyView?.selectedDay() }));
     $("#manualLogForm").addEventListener("submit", saveManualLog);
     $("#closeManualLogBtn").addEventListener("click", (event) => {
       // Safari does not focus a clicked button; "Continue Editing" returns here.
@@ -476,12 +481,17 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
+        if (document.documentElement.dataset?.view === "history") historyView?.resume();
         startNewDay();
         ensureAutomaticWeather("visible-resume");
         renderInsights();
       }
     });
-    window.addEventListener("pageshow", () => { startNewDay(); ensureAutomaticWeather("pageshow"); });
+    window.addEventListener("pageshow", () => {
+      if (document.documentElement.dataset?.view === "history") historyView?.resume();
+      startNewDay();
+      ensureAutomaticWeather("pageshow");
+    });
     window.addEventListener("online", () => ensureAutomaticWeather("online"));
     window.addEventListener("popstate", handleEditorNavigation);
   }
@@ -548,7 +558,7 @@
     renderFreshSetup();
     renderReviewQueue();
     renderCloset();
-    renderHistory();
+    if (document.documentElement.dataset?.view === "history") historyView?.refresh();
     renderSettings();
     renderWeatherControls();
     renderResult();
@@ -613,6 +623,10 @@
     $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
     const root = document.documentElement;
     if (root.dataset) root.dataset.view = screenName;
+    if (screenName === "history") {
+      historyView ||= window.FitRouletteHistory.create({ getState: () => appState, escapeHtml, card: historyCard });
+      historyView.refresh();
+    }
     if (screenName === "insights") showReplay();
     $$("[data-segment]").forEach((button) => {
       if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
@@ -1454,46 +1468,40 @@
     return `<span class="garment-tile" aria-hidden="true">${Art.piece(item)}</span>`;
   }
 
-  // Drawing years of outfits would slow every launch, so History starts with
-  // the latest ones and adds more when asked.
-  const HISTORY_PAGE = 30;
-  let historyShown = HISTORY_PAGE;
-
-  function renderHistory() {
-    const list = $("#historyList");
-    const records = [...appState.history].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    if (!records.length) {
-      list.innerHTML = `<article class="history-card"><p class="small-meta">No logged outfits yet.</p></article>`;
-      return;
-    }
-
-    const older = records.length - historyShown;
-    list.innerHTML = records.slice(0, historyShown).map((record) => {
-      const items = displayOutfitItems(record.itemIds.map((id) => snapshotOrItem(record, id)).filter(Boolean));
-      return `
-        <article class="history-card" data-log-id="${escapeAttribute(record.id)}">
-          <div class="history-figure" aria-hidden="true">${Art.figure(figureSlots({ ...slotsOf(items), items }))}</div>
-          <div class="history-body">
+  function historyCard({ record, day, pieces, flagged, duplicate }, pins) {
+    const items = displayOutfitItems(pieces.map(({ item }) => item).filter(Boolean));
+    const title = day ? window.FitRouletteHistory.label(day) : "Invalid saved date";
+    const figure = items.length ? Art.figure(figureSlots({ ...slotsOf(items), items })) : "";
+    const details = pieces.map(({ id, name, source, alias }) => {
+      if (source === "unresolved") return '<span class="small-meta">Missing garment reference</span>';
+      const fallback = source === "current" ? "Current details" : alias ? "Now " + alias : "";
+      const pinned = pins.has(id);
+      return `<button type="button" data-action="pin"
+        aria-pressed="${pinned}"><span class="visually-hidden">Filter by </span>${escapeHtml(name)}
+        ${fallback ? `<small>${escapeHtml(fallback)}</small>` : ""}</button>`;
+    }).join("");
+    return `
+      <article class="history-card">
+        ${figure ? `<div class="history-figure" aria-hidden="true">${figure}</div>` : ""}
+        <div class="history-body">
           <div class="history-topline">
             <div>
-              <h3>${escapeHtml(formatLongDate(record.date))}</h3>
-              <p class="small-meta">${escapeHtml(OCCASIONS[record.occasion]?.label || record.occasion)}${record.source === "manual" ? " - Manual log" : ""}</p>
+              <h4>${escapeHtml(title)}</h4>
+              ${flagged ? `<p class="small-meta">${day ? "Future date" : escapeHtml(record.date) || "Date missing"}</p>` : ""}
+              <p class="small-meta">${escapeHtml(OCCASIONS[record.occasion]?.label || record.occasion)}${record.source === "manual" ? " · Manual log" : ""}</p>
             </div>
+            ${duplicate ? '<p class="small-meta">Duplicate log ID. Editing and deletion are unavailable.</p>' : `
             <div class="history-actions">
               <button class="secondary-button" type="button" data-action="edit-log">Edit</button>
               <button class="secondary-button" type="button" data-action="delete-log">Delete</button>
-            </div>
+            </div>`}
           </div>
-          <div class="chip-row">
-            ${items.map((item) => renderChip(item.name)).join("")}
-          </div>
+          <div class="history-pieces">${details}</div>
           ${record.context ? `<p class="small-meta history-context">${escapeHtml(historyContextLabel(record.context))}</p>` : ""}
           ${record.note ? `<p class="history-note">${escapeHtml(record.note)}</p>` : ""}
-          </div>
-        </article>
-      `;
-    }).join("") + (older > 0 ? `<button class="secondary-button" type="button" data-action="show-older">Show older (${older})</button>` : "");
+        </div>
+      </article>
+    `;
   }
 
   function historyContextLabel(context) {
@@ -2293,16 +2301,9 @@
   function handleHistoryAction(event) {
     const button = event.target.closest("[data-action]");
     if (!button) return;
-    if (button.dataset.action === "show-older") {
-      const next = historyShown;
-      historyShown += HISTORY_PAGE * 2;
-      renderHistory();
-      $$("#historyList .history-card")[next]?.querySelector?.("button")?.focus?.({ preventScroll: true });
-      return;
-    }
     const card = button.closest("[data-log-id]");
     const logId = card?.dataset.logId;
-    if (!logId) return;
+    if (!logId || appState.history.filter((record) => record.id === logId).length !== 1) return;
     if (button.dataset.action === "edit-log") openManualLogDialog({ historyId: logId, invoker: button });
     else if (button.dataset.action === "delete-log") deleteHistoryRecord(logId);
   }
@@ -4179,7 +4180,13 @@
     $("#manualLogDialogTitle").textContent = editingHistoryId ? "Edit Logged Outfit" : "Log Outfit Manually";
     $("#manualLogSubmitBtn").textContent = editingHistoryId ? "Save Changes" : "Log Outfit";
     renderManualLogOccasionOptions(record?.occasion === "gym");
-    $("#manualLogDate").value = record ? dateOnly(record.date) : dateOnly(new Date().toISOString());
+    // Keep the original comparison day even if the device zone changes mid-edit.
+    historyEditorDay = record ? (historyView ? historyView.localDay(record) : dateOnly(record.date)) : "";
+    $("#manualLogDate").value = record ? historyEditorDay : options.day || dateOnly(new Date());
+    const travel = $("#manualTravelNotice");
+    const viewDay = record && historyView?.viewDay(record);
+    travel.hidden = !viewDay || viewDay === historyEditorDay;
+    travel.textContent = travel.hidden ? "" : `Editing in device time. Your travel view shows ${viewDay}. Leave this date unchanged to keep the original time.`;
     $("#manualLogOccasion").value = record?.occasion || $("#occasionSelect").value || "casual";
     const initialIds = record ? unique(record.itemIds.map(String)) : [];
     manualSelectedItemIds = new Set(initialIds);
@@ -4212,9 +4219,11 @@
       .sort(sortItems);
     const filteredItems = items.filter((item) => matchesClosetSearch(item, manualItemSearch));
 
+    const renderedIds = [];
     $("#manualItemPicker").innerHTML = CATEGORY_ORDER.map((category) => {
       const categoryItems = filteredItems.filter((item) => item.category === category);
       if (!categoryItems.length) return "";
+      for (const item of categoryItems) renderedIds.push(item.id);
       const selectedNames = categoryItems.filter((item) => manualSelectedItemIds.has(item.id)).map((item) => item.name);
       const open = manualItemSearch.trim() ? true : manualCategoryOpenState.get(category) === true;
       return `
@@ -4229,7 +4238,7 @@
           <div class="manual-choice-list">
             ${categoryItems.map((item) => `
               <label class="check-pill">
-                <input type="checkbox" name="manualItem" value="${escapeAttribute(item.id)}" ${manualSelectedItemIds.has(item.id) ? "checked" : ""}>
+                <input type="checkbox" name="manualItem" ${manualSelectedItemIds.has(item.id) ? "checked" : ""}>
                 <span>${escapeHtml(item.name)}${isAvailable(item) ? "" : ` (${escapeHtml(item.status)})`}</span>
               </label>
             `).join("")}
@@ -4237,6 +4246,8 @@
         </details>
       `;
     }).join("");
+    // HTML tokenization would normalize carriage returns in imported IDs.
+    $$("input[name='manualItem']", $("#manualItemPicker")).forEach((input, i) => { input.value = renderedIds[i]; });
     $$('[data-manual-category]', $("#manualItemPicker")).forEach((details) => {
       details.addEventListener("toggle", () => {
         if (!manualItemSearch.trim()) manualCategoryOpenState.set(details.dataset.manualCategory, details.open);
@@ -4283,8 +4294,9 @@
     const selectedItems = [...manualSelectedItemIds].map(manualEditorItem).filter(Boolean);
     $("#manualSelectedCount").textContent = `${selectedItems.length} ${selectedItems.length === 1 ? "garment" : "garments"} selected`;
     $("#manualSelectedSummary").innerHTML = selectedItems.length
-      ? selectedItems.map((item) => `<button class="selected-item-pill" type="button" data-remove-manual-item="${escapeAttribute(item.id)}" aria-label="Remove ${escapeAttribute(item.name)} from logged outfit"><span>${escapeHtml(item.name)}${item.missing ? " (missing reference)" : ""}</span><span aria-hidden="true">×</span></button>`).join("")
+      ? selectedItems.map((item) => `<button class="selected-item-pill" type="button" aria-label="Remove ${escapeAttribute(item.name)} from logged outfit"><span>${escapeHtml(item.name)}${item.missing ? " (missing reference)" : ""}</span><span aria-hidden="true">×</span></button>`).join("")
       : `<span class="small-meta">Selected garments stay visible here while you search.</span>`;
+    $$(".selected-item-pill", $("#manualSelectedSummary")).forEach((button, i) => { button.dataset.removeManualItem = selectedItems[i].id; });
     const conflicts = window.FitRouletteManualSlots.conflicts(selectedItems);
     const notice = $("#manualSlotNotice");
     notice.hidden = !conflicts.length;
@@ -4335,7 +4347,7 @@
       if (notice) notice.hidden = true;
       return;
     }
-    const originalDate = dateOnly(historyEditorOriginalRecord.date);
+    const originalDate = historyEditorDay;
     const dateChanged = $("#manualLogDate").value !== originalDate;
     notice.hidden = false;
     notice.textContent = dateChanged
@@ -4375,7 +4387,7 @@
         $("#manualLogError").hidden = false;
         return false;
       }
-      const originalDateKey = original ? dateOnly(original.date) : "";
+      const originalDateKey = historyEditorDay;
       const date = original && selectedDate === originalDateKey ? original.date : `${selectedDate}T12:00:00`;
       const snapshotsById = new Map((original?.itemSnapshots || []).filter((item) => item?.id).map((item) => [String(item.id), item]));
       const originalItemIds = new Set((original?.itemIds || []).map(String));
@@ -4409,11 +4421,12 @@
       const wasEditing = Boolean(editingHistoryId);
       const historyInvokerId = historyEditorInvoker?.id;
       finalizeHistoryEditorClose({ restoreFocus: false });
+      historyView?.reveal(nextRecord);
       renderAll();
       setActiveScreen("history");
       $("#historyTitle").setAttribute("tabindex", "-1");
       $("#historyTitle").focus?.({ preventScroll: true });
-      if (wasEditing) $$("[data-log-id]").find((node) => node.dataset.logId === nextRecord.id)?.querySelector("[data-action='edit-log']")?.focus?.({ preventScroll: true });
+      if (wasEditing) $$("[data-log-id]").find((node) => node.dataset.logId === nextRecord.id)?.querySelector("[data-action='edit-log']")?.focus?.();
       else if (historyInvokerId === "manualLogHistoryBtn") $("#manualLogHistoryBtn").focus?.({ preventScroll: true });
       showToast(wasEditing ? "Logged outfit updated." : "Outfit logged.");
       return true;
@@ -4546,6 +4559,7 @@
     if (!commitCloset(() => { appState.history = appState.history.filter((entry) => entry.id !== logId); })) return;
     invalidateGenerationState();
     renderAll();
+    historyView?.focusResults();
     showToast("Log deleted.");
   }
 
@@ -4702,6 +4716,7 @@
     }
 
     appState = incoming;
+    historyView?.reset();
     signals = raw.pickerRecord ? Signals.normalize(raw.pickerRecord) : { ...Signals.fresh(), lastBackupAt: signals.lastBackupAt };
     saveSignals();
     trail = [];
@@ -4750,6 +4765,7 @@
     });
     if (!saved) return;
     invalidateGenerationIndexes();
+    historyView?.reset();
     signals = Signals.fresh();
     saveSignals();
     trail = [];

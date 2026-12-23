@@ -12,7 +12,7 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-    <link rel="stylesheet" href="./styles.css?v=2.1.0">
+    <link rel="stylesheet" href="./styles.css?v=2.2.0">
   </head>
   <body>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAction" type="button" hidden></button></div>
@@ -113,11 +113,59 @@
             <button type="button" data-segment="history">Outfits</button>
             <button type="button" data-segment="insights">Insights</button>
           </div>
-          <div class="screen-title-row">
-            <h2 id="historyTitle" class="visually-hidden">History</h2>
+          <h2 id="historyTitle" class="visually-hidden">History</h2>
+          <label class="field search-field">
+            <span class="visually-hidden">Search logged outfits by garment or color</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.500" cy="10.500" r="6"/><path d="m15 15 4.500 4.500"/></svg>
+            <input id="historySearch" type="search" autocomplete="off" placeholder="Find a piece">
+          </label>
+          <div id="historyFilters" hidden>
+            <div id="historyPins" class="history-pins"></div>
+            <div class="history-filter-row">
+              <p id="historyMatches" class="small-meta"></p>
+              <button id="historyClear" type="button" class="text-button">Clear search</button>
+            </div>
+          </div>
+          <div class="history-tools">
+            <button type="button" class="text-button" id="historyLayout" aria-controls="historyCalendar">List view</button>
+            <button type="button" class="text-button" id="historyDates" aria-controls="historyTravel" aria-expanded="false" aria-label="Local dates and travel time zone">Local dates</button>
             <button id="manualLogHistoryBtn" class="secondary-button compact" type="button">Log Outfit</button>
           </div>
-          <div id="historyList" class="history-list"></div>
+          <div id="historyTravel" hidden>
+            <label class="field"><span>View a trip in another time zone</span><select id="historyZone" autocomplete="off"></select></label>
+            <p class="small-meta">Timed logs follow this zone. Dates you chose stay fixed. This only changes your view of History until you reload. No location is saved.</p>
+          </div>
+          <div class="history-workspace">
+            <section id="historyCalendar" aria-label="Outfit calendar">
+              <div class="history-month">
+                <label class="title-menu">
+                  <span id="historyMonthTitle" aria-live="polite"></span>
+                  <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="m3 4.500 3 3 3-3"/></svg>
+                  <select id="historyMonth" aria-label="Jump to a month with outfits"></select>
+                </label>
+                <button type="button" id="historyPrev" aria-label="Previous month"><svg class="chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></button>
+                <button type="button" id="historyNext" aria-label="Next month"><svg class="chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></button>
+              </div>
+              <table id="historyGrid" role="grid" aria-labelledby="historyMonthTitle" aria-describedby="historyKeys">
+                <thead><tr><th abbr="Sunday">S</th><th abbr="Monday">M</th><th abbr="Tuesday">T</th><th abbr="Wednesday">W</th><th abbr="Thursday">T</th><th abbr="Friday">F</th><th abbr="Saturday">S</th></tr></thead>
+                <tbody id="historyDays"></tbody>
+              </table>
+              <p class="visually-hidden" id="historyKeys">Use arrow keys to move by day or week. Page Up and Page Down change month. Enter shows a day.</p>
+              <p class="small-meta" id="historyLegend">Colors show top, bottoms and shoes.</p>
+            </section>
+            <section class="history-results" aria-labelledby="historyHeading">
+              <div class="history-summary">
+                <div role="status" aria-atomic="true">
+                  <h3 id="historyHeading" tabindex="-1"></h3>
+                  <p class="small-meta" id="historyCount"></p>
+                </div>
+                <button id="historyAll" type="button" class="text-button" hidden>All dates</button>
+              </div>
+              <button type="button" id="historyFlagged" class="text-button" hidden></button>
+              <button type="button" id="historyWholeDay" class="text-button" hidden></button>
+              <div id="historyList" class="history-list"></div>
+            </section>
+          </div>
         </section>
 
         <section id="screen-insights" class="screen" aria-labelledby="insightsTitle">
@@ -611,6 +659,7 @@
           <label class="field manual-date-field">
             <span>Log date</span>
             <input id="manualLogDate" type="date" required>
+            <small id="manualTravelNotice" class="small-meta" hidden></small>
           </label>
           <label class="field">
             <span>Occasion</span>
@@ -790,18 +839,19 @@
     <script>
       // Register before application initialization so an older cached bundle can upgrade safely.
       if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-        navigator.serviceWorker.register("./sw.js?v=2.1.0", { updateViaCache: "none" }).catch(() => {});
+        navigator.serviceWorker.register("./sw.js?v=2.2.0", { updateViaCache: "none" }).catch(() => {});
       }
     </script>
-    <script src="./garments.js?v=2.1.0" defer></script>
-    <script src="./context-engine.js?v=2.1.0" defer></script>
-    <script src="./smart-closet.js?v=2.1.0" defer></script>
-    <script src="./insights.js?v=2.1.0" defer></script>
-    <script src="./manual-slots.js?v=2.1.0" defer></script>
-    <script src="./replay.js?v=2.1.0" defer></script>
-    <script src="./stylist.js?v=2.1.0" defer></script>
-    <script src="./signals.js?v=2.1.0" defer></script>
-    <script src="./art.js?v=2.1.0" defer></script>
-    <script src="./app.js?v=2.1.0" defer></script>
+    <script src="./garments.js?v=2.2.0" defer></script>
+    <script src="./context-engine.js?v=2.2.0" defer></script>
+    <script src="./smart-closet.js?v=2.2.0" defer></script>
+    <script src="./insights.js?v=2.2.0" defer></script>
+    <script src="./manual-slots.js?v=2.2.0" defer></script>
+    <script src="./replay.js?v=2.2.0" defer></script>
+    <script src="./history.js?v=2.2.0" defer></script>
+    <script src="./stylist.js?v=2.2.0" defer></script>
+    <script src="./signals.js?v=2.2.0" defer></script>
+    <script src="./art.js?v=2.2.0" defer></script>
+    <script src="./app.js?v=2.2.0" defer></script>
   </body>
 </html>
