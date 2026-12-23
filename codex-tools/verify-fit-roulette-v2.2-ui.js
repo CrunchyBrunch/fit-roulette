@@ -85,6 +85,16 @@ async function check(browser, url, width, colorScheme) {
     assert.match(await page.locator("#historyList").innerText(), /No outfits logged/);
     await first.click();
     assert.deepEqual(await ids(page), ["log-generated", "same-day"]);
+    const selectedColors = () => first.evaluate(async (button) => {
+      await new Promise(requestAnimationFrame);
+      await Promise.all(button.getAnimations().map((animation) => animation.finished));
+      const style = getComputedStyle(button);
+      return [style.color, style.backgroundColor];
+    });
+    await page.mouse.move(1, 1);
+    const colors = await selectedColors();
+    await first.hover();
+    assert.deepEqual(await selectedColors(), colors, "Hover must preserve the selected date's contrast");
     await page.click("#manualLogHistoryBtn");
     assert.equal(await page.inputValue("#manualLogDate"), "2026-09-01");
     await page.click("#closeManualLogBtn");

@@ -561,7 +561,7 @@ button.piece-button:active { background: var(--fill); }
 .history-body:only-child { grid-column: 1 / -1; }
 #screen-history :is(button, input, select) { scroll-margin-bottom: calc(110px + env(safe-area-inset-bottom)); }
 @media (hover: hover) {
-  #historyGrid button:hover, .history-month button:hover, .history-pieces button:hover { background-color: var(--fill-strong); }
+  #historyGrid [aria-selected="false"] button:hover, .history-month button:hover, .history-pieces button:hover { background-color: var(--fill-strong); }
 }
 @media (min-width: 900px) {
   #screen-history:has(.history-workspace) { width: 100%; }
