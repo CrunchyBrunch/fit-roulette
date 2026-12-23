@@ -23,7 +23,8 @@ function examples() {
 }
 
 async function open(browser, url, options, state = examples()) {
-  const context = await browser.newContext({ ...options, reducedMotion: "reduce", timezoneId: "America/Los_Angeles" });
+  const chromium = browser.browserType().name() === "chromium";
+  const context = await browser.newContext({ ...options, reducedMotion: "reduce", timezoneId: chromium ? undefined : "America/Los_Angeles" });
   await context.addInitScript((state) => {
     if (!localStorage.getItem("fitRoulette.v1")) {
       localStorage.setItem("fitRoulette.v1", JSON.stringify(state));
@@ -34,6 +35,8 @@ async function open(browser, url, options, state = examples()) {
     navigator.geolocation.getCurrentPosition = () => { window.__calls++; };
   }, state);
   const page = await context.newPage();
+  const cdp = chromium ? await context.newCDPSession(page) : null;
+  await cdp?.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -46,7 +49,7 @@ async function open(browser, url, options, state = examples()) {
     const signals = window.__fitRouletteTest.getSignals();
     return !signals.events.length || Boolean(signals.taste);
   });
-  return { page, context, errors };
+  return { page, context, errors, cdp };
 }
 
 async function fit(page) {
@@ -57,7 +60,7 @@ async function fit(page) {
 }
 
 async function check(browser, url, width, colorScheme) {
-  const { page, context, errors } = await open(browser, url, { viewport: { width, height: 850 }, colorScheme });
+  const { page, context, errors, cdp } = await open(browser, url, { viewport: { width, height: 850 }, colorScheme });
   try {
     const before = await bytes(page);
     await history(page);
@@ -124,6 +127,12 @@ async function check(browser, url, width, colorScheme) {
     assert.equal(await page.inputValue("#manualLogDate"), "2026-09-01");
     assert.match(await page.innerText("#manualTravelNotice"), /2026-09-02/);
     await page.fill("#manualLogNote", "Only the note changed");
+    if (cdp) {
+      // Simulate arriving in a new zone with the editor still open.
+      await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      assert.equal(await page.inputValue("#manualLogDate"), "2026-09-01");
+    }
     await page.click("#manualLogSubmitBtn");
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("fitRoulette.v1")).history[0]);
     assert.equal(saved.date, "2026-09-02T02:30:00Z");
@@ -133,6 +142,39 @@ async function check(browser, url, width, colorScheme) {
     assert.deepEqual(await ids(page), ["log-generated"]);
     assert.deepEqual(errors, []);
     console.log("PASS History UI", browser.browserType().name(), width, colorScheme);
+  } finally { await context.close(); }
+}
+
+async function importedIds(browser, url) {
+  const state = fixture();
+  const idsByTop = new Map([["top-one", "shirt\r1"], ["top-two", "shirt\n1"]]);
+  for (const item of state.wardrobe) item.id = idsByTop.get(item.id) || item.id;
+  for (const [i, row] of state.history.entries()) {
+    row.id = i === 0 ? "log\r1" : "log\n1";
+    row.itemIds = row.itemIds.map((id) => idsByTop.get(id) || id);
+    for (const item of row.itemSnapshots) item.id = idsByTop.get(item.id) || item.id;
+  }
+  const { page, context, errors } = await open(browser, url, { viewport: { width: 393, height: 852 } }, state);
+  try {
+    await history(page);
+    assert.deepEqual(await ids(page), ["log\r1", "log\n1", "log\n1"]);
+    await page.getByRole("button", { name: /Filter by Saved Navy Top/ }).click();
+    assert.deepEqual(await ids(page), ["log\r1"]);
+    await page.locator("#historyPins button").click();
+    assert.equal(await page.locator("[data-action=edit-log]").count(), 1);
+    await page.click("[data-action=edit-log]");
+    assert.equal(await page.inputValue("#manualLogNote"), "Original note");
+    assert.equal(await page.locator("[data-remove-manual-item]").first().getAttribute("data-remove-manual-item"), "shirt\r1");
+    assert.equal(await page.locator("input[name=manualItem]:checked").first().getAttribute("value"), "shirt\r1");
+    await page.click("#closeManualLogBtn");
+    assert.equal(await page.locator("[data-action=delete-log]").count(), 1);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("[data-action=delete-log]");
+    assert.deepEqual(await ids(page), ["log\n1", "log\n1"]);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("fitRoulette.v1")).history.map((row) => row.note)),
+      ["Second same-day record", "Legacy occasion"]);
+    assert.deepEqual(errors, []);
+    console.log("PASS imported identities", browser.browserType().name());
   } finally { await context.close(); }
 }
 
@@ -190,6 +232,7 @@ async function upgrade(browser, server) {
     for (const type of [chromium, webkit]) {
       const browser = await type.launch();
       try {
+        await importedIds(browser, url);
         await check(browser, url, 320, "dark");
         await check(browser, url, 1080, "light");
         if (type === chromium) await upgrade(browser, server);

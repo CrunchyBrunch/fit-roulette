@@ -134,9 +134,15 @@
     }
 
     function resume() {
-      if (deviceZone !== zoneHere() || data.today !== dates(zone.value || zoneHere()).instant(new Date())) {
+      const here = zoneHere();
+      if ((!zone.value && deviceZone !== here) || data.today !== dates(zone.value || here).instant(new Date())) {
         scope = cursor = "";
         refresh();
+      } else if (deviceZone !== here) {
+        // The travel view is pinned. Moving the device only changes the
+        // default option, even if the editor is still open.
+        deviceZone = here;
+        zone.options[0].textContent = "Device · " + here;
       }
     }
 
@@ -150,8 +156,10 @@
       result = filter(data.rows, search.value, [...pins.keys()]);
       if (!cursor) cursor = result.days.keys().next().value || data.today;
       if (scope === "flagged" && !result.flagged.length) scope = "";
-      $("historyPins").innerHTML = [...pins].map(([id, name]) =>
-        `<button type="button" data-remove="${escape(id)}" aria-label="Remove ${escape(name)} filter">${escape(name)} <span aria-hidden="true">×</span></button>`).join("");
+      const selected = [...pins];
+      $("historyPins").innerHTML = selected.map(([, name]) =>
+        `<button type="button" aria-label="Remove ${escape(name)} filter">${escape(name)} <span aria-hidden="true">×</span></button>`).join("");
+      $("historyPins").querySelectorAll("button").forEach((button, i) => { button.dataset.remove = selected[i][0]; });
       const zoneLabel = zone.value ? zone.value.split("/").pop().replaceAll("_", " ") : "Local dates";
       $("historyDates").textContent = zoneLabel;
       $("historyDates").setAttribute("aria-label", zoneLabel + " and travel time zone");
@@ -236,8 +244,20 @@
         return;
       }
       const older = rows.length - shown;
-      list.innerHTML = rows.slice(0, shown).map((row) => card(row, pins)).join("") +
+      const visible = rows.slice(0, shown);
+      list.innerHTML = visible.map((row) => card(row, pins)).join("") +
         (older > 0 ? `<button class="secondary-button" type="button" data-action="show-older">Show older (${older})</button>` : "");
+      // Assign the actual strings after HTML parsing. Distinct imported IDs
+      // can otherwise collapse (CR and LF, or NUL and the replacement char).
+      list.querySelectorAll(".history-card").forEach((article, i) => {
+        const row = visible[i];
+        article.dataset.logId = row.record.id;
+        const pieces = row.pieces.filter((piece) => piece.source !== "unresolved");
+        article.querySelectorAll('[data-action="pin"]').forEach((button, j) => {
+          button.dataset.piece = pieces[j].id;
+          button.dataset.name = pieces[j].name;
+        });
+      });
     }
 
     function focusResults() {
