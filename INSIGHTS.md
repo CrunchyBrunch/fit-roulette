@@ -1,14 +1,36 @@
 # Closet Insights Foundation
 
+## v2.1 Closet Replay
+
+Replay runs when Insights opens. It analyzes all normalized history independently of the activity range and inventory filters. It copies displayed metadata into a serializable result, accesses no DOM, storage or network APIs and never feeds the picker. The app retains the example while filters change and invalidates it when the source data or local date changes. Existing Insights calculations remain unchanged.
+
+**Closet Score** = 100 × qualifying distinct main trios / all eligible distinct main trios, rounded to a whole percentage. A trio is an ordered identity set: base top ID, bottom ID, shoes ID. A trio qualifies when another distinct logged trio contains exactly the same two identities and a different third identity. All three types of change count. Repeated logs, extra garments and inventory size add no points. Below three distinct trios or three eligible local logged days, display no percentage. This is a descriptive overlap rate, not a grade, readiness measure, confidence percentage, compatibility result or recommendation.
+
+Sample size is separate. More logs and fewer possible combinations make a shared pair more likely; the score cannot rank wardrobes or establish style, quality or taste. A synthetic capsule and the same logs plus hundreds of unused garments must produce identical results. No trend or pressure to raise the score is presented.
+
+Replay uses `Insights.normalizeHistoryDate` to group eligible entries by local date. Replay also checks the saved ISO date before timezone conversion to reject impossible dates such as February 30. Older activity tools may roll those dates forward. Neither path rewrites stored values. Replay excludes invalid and future local days, duplicate record identities, conflicting snapshots, ambiguous live references, unresolved categories and incomplete trios. It counts each item ID once per log. A usable snapshot takes precedence over current details, even after deletion or renaming. When no usable snapshot exists, Replay labels current details and counts the affected logs.
+
+Upper-role assignment uses existing manual-slot roles (base/mid/outer). Accept a base top only if all valid assignments agree on its identity; no physical fit is inferred. A base-only tee plus a base/mid sweater can resolve clearly; two base/mid tops cannot. Legacy missing roles use the existing base-top/mid-layer defaults and are disclosed. Other logged layers/accessories remain listed in examples; they do not change the trio score.
+
+Replay groups trios by each unchanged pair and the slot that changed. Every group with at least two distinct members contributes to the numerator. Each trio counts at most once. Examples use the earliest eligible log for each trio. Within a group, the first trio in stable ID order is compared with each subsequent one. Replay alternates among tops, bottoms and shoes, showing up to 24 examples. This display cap does not affect the percentage. Logs on one day retain separate identities without an implied time order. Names, dates and change labels carry the full comparison. Local garment drawings are decorative and never load saved image URLs. Availability and compatibility are outside the scope of Replay.
+
+**Closet Personality:** a playful description of logs, never the person. With sparse evidence: “Still taking shape”. With no shared pairs: “Different starting points”. Otherwise a unique highest count of trio participation in shared-pair groups gives “Top switcher”, “Bottom switcher” or “Shoe switcher”; tied slots give “One-piece remixer”. The explanation exposes counts. The labels use no psychological, demographic or lifestyle inference and no model. They recompute from current evidence and can change after edits/imports; they are not persisted.
+
+The last seven local days include today and the preceding six calendar dates. A first-time log means a combination first appears in eligible history during that window. It can be an old favorite. Travel or timezone changes can shift a timestamp into a different local day.
+
+Browser checks capture storage and state before entering Insights. They verify navigation, filters, coverage, evaluation and offline reload against that baseline. Startup first restores a pending suggestion, which can clear its initial list of seen outfits. A separate control with the v2.0 app code reproduced this behavior. The test also waits for scheduled learning and checks the picker’s normalized storage on restore before requiring raw byte equality.
+
+`verify-fit-roulette-v2.1-replay.js` and `verify-fit-roulette-v2.1-ui.js` run through `npm run verify`. They cover sparse and conflicting data, 256 possible subsets of eight combinations, archived and deleted pieces, a 12,000-log fixture and the display cap. Chromium and WebKit exercise both themes, widths from 320 to 1280 pixels, 200% text, keyboard navigation, reduced motion and forced colors. Both reload after the test server shuts down. Chromium also uses simulated offline mode. Physical iPhone Safari, installed PWA behavior, travel and screen reader use still need manual acceptance.
+
 Fit Roulette v1.6.0 added a local-only, read-only analytical boundary without changing schema 5, storage keys, import/export shape, recovery behavior, matching, or generation. Fit Roulette v1.6.1 simplified presentation, and v1.6.2 retains those contracts while stabilizing adjacent daily workflows. `insights.js` contains deterministic pure functions; `app.js` owns transient controls and accessible rendering. Derived results are never persisted.
 
 ## Presentation boundary
 
 Version 1.6.3 uses **Closet setup**, **Inside your closet**, and **What your logs include** for the default disclosure headings. **Available pieces in your logs** is the same current-utilization metric, not a new definition. Precise evidence labels, snapshot/source caveats, unresolved-reference counts, denominators, and limitations remain in the expanded details. The analytical module is byte-equivalent to v1.6.2; copy and decorative palette changes do not modify results or generation.
 
-The default Insights surface presents a small set of plain-language hero statistics plus text-equivalent summaries for closet mix, exact saved colors, most-logged pieces, and saved occasion mix. These are alternate renderings of the same v1.6 results, not new metrics. Detailed evidence type, denominator, selected range, snapshots, provenance, data-quality flags, and limitations remain available through accessible details disclosures.
+The v1.6 hero statistics and text-equivalent summaries for closet mix, exact saved colors, most-logged pieces, and saved occasion mix remain under “Your closet right now”. These are alternate renderings of the same v1.6 results, not new metrics. Detailed evidence type, denominator, selected range, snapshots, provenance, data-quality flags, and limitations remain available through accessible details disclosures.
 
-Visual bars are decorative and always paired with visible labels and counts. They never use color as the only signal. Empty and sparse states say that there is not enough saved or logged evidence for a summary rather than implying a closet problem. The presentation layer does not cache, persist, transmit, or feed results into generation.
+Visual bars are decorative and paired with visible labels and counts. Empty and sparse states describe available evidence. The presentation layer never persists or transmits analytical results.
 
 ## Evidence and provenance
 
@@ -102,4 +124,4 @@ Empty, no-history, sparse, all-archived, broken-reference, custom-color, context
 - `Some older records may have been normalized as generated.`
 - `Not logged in this range.`
 
-The release does not implement an outfit-history calendar, neglect/review ranking, Clothing Personality, historical Why This Fit reconstruction, individual banned-outfit review, post-wear feedback, shopping recommendations, donation guidance, persisted analytics/preferences, a canonical stored history date, schema 6, physical multilayer compatibility, suggestion/reroll telemetry, or analytics-driven generation.
+Calendar History, shopping recommendations, saved analytics, physical layer compatibility and analytics-driven generation remain outside this release.

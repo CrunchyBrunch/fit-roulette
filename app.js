@@ -2,12 +2,13 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "2.0.0";
+  const APP_VERSION = "2.1.0";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
   if (!SmartCloset) throw new Error("Smart Closet module failed to load.");
   const Insights = window.FitRouletteInsights || null;
+  const Replay = window.FitRouletteReplay || null;
   const Garments = window.FitRouletteGarments;
   const Stylist = window.FitRouletteStylist;
   const Signals = window.FitRouletteSignals;
@@ -197,6 +198,8 @@
   let swapInvoker = null;
   let itemNameSuggestionState = null;
   let insightsRange = "all";
+  let replayResult = null;
+  let replayIndex = 0;
   let insightsCompositionScope = "all";
   let insightsCoverageResult = null;
   let insightsEvaluationResult = null;
@@ -410,6 +413,12 @@
       });
     });
     $("#runCoverageBtn")?.addEventListener("click", runInsightsCoverage);
+    $("#closetReplay")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-replay-step]");
+      if (!button || !replayResult?.examples.length) return;
+      replayIndex = (replayIndex + Number(button.dataset.replayStep) + replayResult.examples.length) % replayResult.examples.length;
+      renderReplayExample();
+    });
     $("#runEvaluationBtn")?.addEventListener("click", runClosetEvaluation);
 
     $("#itemForm").addEventListener("submit", saveItemFromForm);
@@ -604,6 +613,7 @@
     $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
     const root = document.documentElement;
     if (root.dataset) root.dataset.view = screenName;
+    if (screenName === "insights") showReplay();
     $$("[data-segment]").forEach((button) => {
       if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -1529,6 +1539,7 @@
 
     const fingerprint = insightsFingerprint();
     if (insightsSourceFingerprint && insightsSourceFingerprint !== fingerprint) {
+      replayResult = null;
       insightsCoverageRunToken += 1;
       insightsCoverageResult = null;
       insightsEvaluationResult = null;
@@ -1537,6 +1548,7 @@
     const now = new Date(weatherNow());
     const analysisDate = Insights.normalizeHistoryDate(now, now).dateKey;
     if (insightsAnalysisDate && insightsAnalysisDate !== analysisDate) {
+      replayResult = null;
       insightsCoverageRunToken += 1;
       insightsCoverageResult = null;
       insightsEvaluationResult = null;
@@ -1551,11 +1563,101 @@
     if ($("#insightsRangeSelect")) $("#insightsRangeSelect").value = insightsRange;
     if ($("#insightsCompositionScope")) $("#insightsCompositionScope").value = insightsCompositionScope;
     renderInsightsOverview(analysis);
+    if (document.documentElement.dataset?.view === "insights") showReplay(now);
     renderInsightsReadiness(analysis.readiness);
     renderInsightsComposition(analysis.composition);
     renderInsightsActivity(analysis.activity);
     renderInsightsCoverage();
     renderInsightsEvaluation();
+  }
+
+  // Avoid scanning history when Today opens. Activity filters are independent
+  // of Replay, so changing them should keep the example and keyboard focus.
+  function showReplay(now = new Date(weatherNow())) {
+    if (!Insights || !Replay || !$("#closetReplay")) return;
+    const date = Insights.normalizeHistoryDate(now, now).dateKey;
+    if (replayResult && replayResult.recent.end === date) return;
+    replayResult = readOnlyAnalysis(() => Replay.analyzeReplay(appState, { now }));
+    replayIndex = 0;
+    const result = replayResult;
+    const recent = result.recent;
+    const recentText = recent.logs
+      ? `${recent.trios} ${recent.trios === 1 ? "combination" : "combinations"} across ${recent.days} logged ${recent.days === 1 ? "day" : "days"}.`
+      : "No complete combinations logged in the past seven days.";
+    const excluded = result.excluded;
+    const summary = result.score === null
+      ? "Log a top, bottoms and shoes together to see which combinations you’ve worn two ways."
+      : `${result.numerator} of ${result.denominator} combinations also appear in your logs with one piece changed.`;
+    $("#closetReplay").innerHTML = `
+      <header class="replay-headline">
+        <h3>Closet Score <span>All logged history</span></h3>
+        <div class="replay-stat">
+          ${result.score === null ? "" : `<p class="replay-score">${result.score}<span>%</span></p>`}
+          <p class="replay-definition">${summary}</p>
+        </div>
+        <p class="replay-sample">${escapeHtml(result.sample)}</p>
+        ${result.withheld ? `<p class="replay-sparse">${escapeHtml(result.withheld)}</p>` : ""}
+        <details class="replay-method">
+          <summary>How to read this</summary>
+          <p>${escapeHtml(result.definition)} Each unique trio counts once. We round the percentage to the nearest whole number.</p>
+          <p>${result.eligibleLogs} of ${result.totalLogs} logs qualify. We used current garment details in ${result.fallbackLogs} logs and assumed default layer roles in ${result.legacyRoleLogs}.</p>
+          <ul>${result.limitations.map((value) => `<li>${escapeHtml(value)}</li>`).join("")}</ul>
+          <p>We left out ${excluded.invalidDate} invalid dates, ${excluded.futureDate} future dates, ${excluded.duplicateRecord} duplicate log IDs, ${excluded.unresolved} logs with missing details, ${excluded.ambiguous} unclear outfits and ${excluded.partial} partial outfits.</p>
+          <p>Closet Personality describes which piece changes across the most distinct combinations. Everything stays on this device. Looking around here won’t change your next fit.</p>
+        </details>
+      </header>
+      <section class="replay-stage" aria-labelledby="replayTitle">
+        <p class="replay-eyebrow">Closet Replay</p>
+        <h3 id="replayTitle">Two ways to wear it</h3>
+        <div class="replay-controls" ${result.examples.length > 1 ? "" : "hidden"}>
+          <button type="button" class="secondary-button" data-replay-step="-1" aria-label="Previous logged variation">Previous</button>
+          <p id="replayPosition" role="status" aria-live="polite" aria-atomic="true"></p>
+          <button type="button" class="secondary-button" data-replay-step="1" aria-label="Next logged variation">Next</button>
+        </div>
+        <div id="replayExample"></div>
+      </section>
+      <div class="replay-observations">
+        <section aria-labelledby="replayPersonalityTitle"><p class="replay-eyebrow" id="replayPersonalityTitle">Closet Personality</p><h3>${escapeHtml(result.personality.label)}</h3><p>${escapeHtml(result.personality.evidence)}</p></section>
+        <section aria-labelledby="replayWeekTitle"><p class="replay-eyebrow" id="replayWeekTitle">Last 7 local days</p><h3>${recent.logs ? (recent.firstSeen ? `${recent.firstSeen} first-time ${recent.firstSeen === 1 ? "log" : "logs"}` : "Back in rotation") : "No recent trios"}</h3><p>${escapeHtml(recentText)} ${recent.logs ? "We count a combination as new the first time it appears in your logs." : ""}</p><small>${escapeHtml(recent.start)} – ${escapeHtml(recent.end)}</small></section>
+      </div>`;
+    renderReplayExample();
+  }
+
+  // Names and change labels carry the comparison. The illustration is only
+  // a CSS decoration, built from local artwork with no saved image URLs.
+  function replayBackground(item) {
+    const svg = Art.piece(item).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ');
+    return `url(&quot;data:image/svg+xml,${encodeURIComponent(svg)}&quot;)`;
+  }
+
+  function renderReplayExample() {
+    const example = replayResult.examples[replayIndex];
+    const root = $("#replayExample");
+    if (!example) {
+      $("#replayTitle").textContent = "Find a familiar pair";
+      root.innerHTML = '<p class="replay-empty">Keep two pieces and change one. For example, log the same jeans and sneakers with two different shirts to see both looks here.</p>';
+      return;
+    }
+    const slots = ["Top", "Bottoms", "Shoes"];
+    const change = ["Different tops", "Different bottoms", "Different shoes"][example.changed];
+    $("#replayTitle").textContent = change;
+    const look = (record, label) => `
+      <section class="replay-look" aria-label="${label} logged outfit">
+        <h4><span class="visually-hidden">${label} </span><time datetime="${record.date}">${escapeHtml(new Date(`${record.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</time></h4>
+        <ol>${[example.changed, ...[0, 1, 2].filter((slot) => slot !== example.changed)].map((slot) => {
+          const item = record.trio[slot];
+          return `<li class="replay-piece ${slot === example.changed ? "replay-changed" : ""}">
+            <span class="replay-slot">${slots[slot]} · ${slot === example.changed ? "Changed" : "Same piece"}</span>
+            <span class="replay-art" aria-hidden="true" style="background-image:${replayBackground(item)}"></span>
+            <strong>${escapeHtml(item.name || "Unnamed saved garment")}</strong>
+            <span class="replay-color">${escapeHtml([item.primaryColor, item.pattern !== "solid" ? item.secondaryColor : "", item.pattern === "solid" ? "" : item.pattern].filter(Boolean).join(" · ") || "Color unknown")}${item.source === "current" ? " · current details" : ""}</span>
+          </li>`;
+        }).join("")}</ol>
+        ${record.extras.length ? `<details class="replay-extras"><summary>${record.extras.length} other logged piece${record.extras.length === 1 ? "" : "s"}</summary><ul>${record.extras.map((item) => `<li>${escapeHtml(item.name || "Unnamed saved garment")} · ${escapeHtml(item.category)}</li>`).join("")}</ul></details>` : ""}
+      </section>`;
+    const sameDay = example.before.date === example.after.date;
+    root.innerHTML = `<div class="replay-looks">${look(example.before, sameDay ? "One log" : "Earlier log")}${look(example.after, sameDay ? "Another log" : "Later log")}</div>`;
+    $("#replayPosition").innerHTML = `${replayIndex + 1} of ${replayResult.examples.length}${replayResult.examples.length === 24 ? " (up to 24 shown)" : ""}<span class="visually-hidden">. ${change}. ${escapeHtml(example.before.trio[example.changed].name)} and ${escapeHtml(example.after.trio[example.changed].name)}.</span>`;
   }
 
   function renderInsightsOverview(analysis) {
