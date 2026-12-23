@@ -1,12 +1,20 @@
 # Fit Roulette Context Engine
 
+## v2.3 Foreground weather and layering
+
+Today and Settings share one explicit location opt-in. The saved preference and permission must allow automatic updates. On launch, visible resume, page restoration, reconnect or generation, a reading under 15 minutes old can be reused across reloads. Older readings can refresh even within the current-condition freshness window. Manual mode, Ignore weather, a hidden page and read-only Insights do not start automatic requests. The permission result is checked against the current session before requesting a location. Turning off weather, switching to manual or ignored weather, importing or resetting invalidates pending work.
+
+Leaving the foreground or entering Insights cancels an outstanding request. Returning to Today checks the forecast again. Before locating, contacting the provider and saving, weather also checks that the exact primary bytes still match this tab's last load or successful save. Another tab's edit or an unreadable primary stops the refresh. Reload a stale tab to pick up its changes. This guard covers weather and does not synchronize concurrent closet edits.
+
+The available forecast advances to the remaining hours on resume even when offline. The same forecast can serve many outfits. Older current conditions and the hourly forecast have different expiry windows. There is no new provider, stored field, polling loop or saved place. The [layer plan](PICKER.md#ordered-layers) uses hourly feels-like temperature, wind and precipitation already in the cache. A manual reading alone cannot supply change times.
+
 ## v2.0 Whole-Day Forecast
 
 The request adds `hourly` (`apparent_temperature`, `precipitation_probability`, `precipitation`, `snowfall`, `wind_speed_10m`) and `forecast_days=2`. It still sends no timezone, so the response names no place. The provider's GMT hours become one start time plus five lists inside `settings.weather.cached.hourly`. Older versions drop that field when they load the data. A missing or damaged forecast never blocks the current reading.
 
 `deriveDay` returns the cold, warm, wet, snow and wind facts for 7 am to 9 pm local time, or the next four hours from 6 pm. A forecast is used for 12 hours after it was fetched. This is separate from the 60-minute and 6-hour limits on current conditions below, which still apply to readings without a forecast. Manual values and Ignore Weather override it.
 
-`targetWarmth`, `scoreOutfitContext` and `shouldConsiderLayer` now serve Insights coverage only. The picker uses the rules in [PICKER.md](PICKER.md). The single-layer section below describes coverage, not generation.
+`targetWarmth`, `scoreOutfitContext` and `shouldConsiderLayer` serve preset coverage. The picker uses the rules in [PICKER.md](PICKER.md). The single-layer section below describes the historical v1.5 behavior.
 
 ## v1.6.2 Stability Boundary
 

@@ -2,7 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "2.2.0";
+  const APP_VERSION = "2.3.0";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
@@ -145,6 +145,7 @@
   let storageWriteLocked = false;
   let loadIssue = null;
   let migrationInfo = { migrated: false, recoveryCreated: false };
+  let primaryBytes = null;
   let appState = loadState();
   let currentOutfit = null;
   let resultState = "empty";
@@ -169,6 +170,7 @@
   let contextSession = createContextSession();
   let weatherBusy = false;
   let weatherRefreshPromise = null;
+  let weatherRevision = 0;
   let weatherMessage = "";
   let weatherSessionFetchedAt = "";
   let locationPermission = "unknown";
@@ -283,7 +285,28 @@
     });
     $("#reasons").addEventListener("click", handleReason);
     $("#outfitResult").addEventListener("click", (event) => { handleResultAction(event); handleFigureTap(event); });
-    $("#weatherPill").addEventListener("click", () => { openDialog($("#adjustDialog")); $("#adjustTitle").focus?.({ preventScroll: true }); });
+    $("#weatherPill").addEventListener("click", () => {
+      renderWeatherControls();
+      openDialog($("#adjustDialog"));
+      $("#adjustTitle").focus?.({ preventScroll: true });
+    });
+    $("#layerPlanBtn").addEventListener("click", () => {
+      const plan = planForToday();
+      if (!plan.length) return;
+      renderLayerPlan(currentOutfit, plan);
+      openDialog($("#layerDialog"));
+      $(".item-form", $("#layerDialog")).scrollTop = 0;
+      $("#layerTitle").focus({ preventScroll: true });
+    });
+    $("#closeLayerBtn").addEventListener("click", () => closeDialog($("#layerDialog")));
+    $("#layerDialog").addEventListener("click", (event) => {
+      if (event.target === $("#layerDialog")) closeDialog($("#layerDialog"));
+    });
+    $("#layerDialog").addEventListener("close", () => {
+      $("#layerFigure").replaceChildren();
+      $("#layerTimes").onclick = null;
+      if (!$("#layerPlanBtn").hidden) $("#layerPlanBtn").focus({ preventScroll: true });
+    });
     $("#closeAdjustBtn").addEventListener("click", closeAdjust);
     $("#adjustDialog").addEventListener("cancel", (event) => { event.preventDefault(); closeAdjust(); });
     $("#adjustDialog").addEventListener("click", (event) => { if (event.target === $("#adjustDialog")) closeAdjust(); });
@@ -348,6 +371,10 @@
     $("#dismissFeedbackBtn").addEventListener("click", finishBanFeedback);
     $("#skipFeedbackBtn").addEventListener("click", finishBanFeedback);
     $("#useCurrentLocationBtn").addEventListener("click", () => ensureAutomaticWeather("use-current-location", { force: true, userInitiated: true }));
+    $("#enableForecastBtn").addEventListener("click", async () => {
+      const enabled = await ensureAutomaticWeather("use-current-location", { force: true, userInitiated: true });
+      if (enabled && $("#adjustDialog").open) $("#adjustTitle").focus({ preventScroll: true });
+    });
     $("#refreshWeatherBtn").addEventListener("click", () => ensureAutomaticWeather("explicit-refresh", { force: true, userInitiated: true }));
     $("#disableWeatherBtn").addEventListener("click", disableAutomaticWeather);
     $("#manageWeatherBtn").addEventListener("click", () => {
@@ -482,14 +509,20 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         if (document.documentElement.dataset?.view === "history") historyView?.resume();
-        startNewDay();
         ensureAutomaticWeather("visible-resume");
         renderInsights();
+      } else cancelWeather();
+    });
+    window.addEventListener("pagehide", cancelWeather);
+    window.addEventListener("storage", (event) => {
+      if (event.key !== STORAGE_KEY && event.key !== null) return;
+      if (!weatherStorageCurrent()) {
+        cancelWeather();
+        renderWeatherControls();
       }
     });
     window.addEventListener("pageshow", () => {
       if (document.documentElement.dataset?.view === "history") historyView?.resume();
-      startNewDay();
       ensureAutomaticWeather("pageshow");
     });
     window.addEventListener("online", () => ensureAutomaticWeather("online"));
@@ -622,12 +655,17 @@
     $("#screenTitle").textContent = SCREEN_TITLES[screenName] || "Fit Roulette";
     $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
     const root = document.documentElement;
+    const previousView = root.dataset?.view;
     if (root.dataset) root.dataset.view = screenName;
     if (screenName === "history") {
       historyView ||= window.FitRouletteHistory.create({ getState: () => appState, escapeHtml, card: historyCard });
       historyView.refresh();
     }
-    if (screenName === "insights") showReplay();
+    if (screenName === "insights") {
+      cancelWeather();
+      showReplay();
+    }
+    if (screenName === "generate" && previousView && previousView !== "generate") ensureAutomaticWeather("today");
     $$("[data-segment]").forEach((button) => {
       if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -671,11 +709,24 @@
     performGenerationAndRender({ mode: "generate", keepShifts: true });
   }
 
+  // Weather shares the closet's storage key. Remember the exact bytes we read
+  // or successfully wrote so an old tab cannot save a forecast over a newer log.
+  function writePrimary(bytes) {
+    localStorage.setItem(STORAGE_KEY, bytes);
+    primaryBytes = bytes;
+  }
+
+  function weatherStorageCurrent() {
+    try { return primaryBytes !== null && primaryBytes === localStorage.getItem(STORAGE_KEY); }
+    catch { return false; }
+  }
+
   function loadState() {
     const saved = localStorage.getItem(STORAGE_KEY);
+    primaryBytes = saved;
     if (!saved) {
       const fresh = createDefaultState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      writePrimary(JSON.stringify(fresh));
       return fresh;
     }
 
@@ -712,7 +763,7 @@
       }
       const result = SmartCloset.migrateAndValidate(raw);
       if (result.migrated) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(result.state));
+        writePrimary(JSON.stringify(result.state));
         migrationInfo.migrated = true;
       }
       return result.state;
@@ -755,7 +806,7 @@
     }
     try {
       SmartCloset.validateState(appState);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      writePrimary(JSON.stringify(appState));
       return true;
     } catch (error) {
       console.error(error);
@@ -1035,6 +1086,12 @@
     $("#previousOutfitBtn").hidden = !ready || logged || trailAt < 1;
     $("#emptyActions").hidden = ready || logged || !appState.setup?.completed || currentOutfit?.code === "missing";
     $("#outfitWhy").hidden = !ready;
+    const plan = planForToday();
+    $("#layerPlanBtn").hidden = !plan.length;
+    if ($("#layerDialog").open) {
+      if (plan.length) renderLayerPlan(currentOutfit, plan);
+      else closeDialog($("#layerDialog"));
+    }
     $("#manualLogGenerateBtn").hidden = !appState.setup?.completed;
     renderBackupReminder();
 
@@ -1059,7 +1116,7 @@
         ${displayOutfitItems(outfit).map((item) => renderResultItem(item, outfit, logged, changed.has(item.id) && options.direction === "swap")).join("")}
       </ul>`;
     if (options.direction === "swap") $$(".figure-piece", card).forEach((piece) => { if (changed.has(piece.dataset.figureId)) piece.classList.add("is-new"); });
-    $("#outfitWhy").innerHTML = whyLines(outfit).map((line) => `<span>${escapeHtml(line)}</span>`).join(" ");
+    $("#outfitWhy").innerHTML = whyLines(outfit, plan).map((line) => `<span>${escapeHtml(line)}</span>`).join(" ");
   }
 
   function emptyStage() {
@@ -1119,9 +1176,47 @@
     return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(new Date(2026, 0, 1, hour)).replace(/\s/g, " ");
   }
 
+  function planForToday() {
+    if (resultState !== "outfit" || !currentOutfit || currentOutfit.error || washMode) return [];
+    return Stylist.layerPlan(currentOutfit, currentOutfit.day, currentOutfit.warmthShift, appState.bannedCombos);
+  }
+
+  // A preview redraws only the sheet. The outfit that Wear it logs stays put.
+  function renderLayerPlan(outfit, plan) {
+    const slots = figureSlots(outfit);
+    const times = $("#layerTimes");
+    const degrees = (step) => ContextEngine.formatTemperature(step.feelsC, appState.settings.weather.unit);
+    const count = plan.length - 1;
+    $("#layerIntro").textContent = count ? `${count} layer change${count === 1 ? "" : "s"} ahead`
+      : (plan[0].hour === null ? "Dress from the inside out" : "One combination for the hours ahead");
+    times.hidden = !count;
+    times.innerHTML = count ? plan.map((step, at) => `
+      <button type="button" data-step="${at}" aria-pressed="false">
+        <strong>${escapeHtml(hourLabel(step.hour))}</strong>
+        <span>${escapeHtml(degrees(step))}${step.wet ? " · Wet" : ""}</span>
+      </button>`).join("") : "";
+    const piece = (item, role) => `<li><small>${role}</small>${escapeHtml(item.name)}</li>`;
+    const preview = (at) => {
+      const step = plan[at];
+      $$("button", times).forEach((button, index) => button.setAttribute("aria-pressed", String(at === index)));
+      const mid = step.wear.includes(slots.mid) ? slots.mid : null;
+      const shell = step.wear.includes(slots.shell) ? slots.shell : null;
+      $("#layerFigure").innerHTML = Art.figure({ ...slots, mid, shell });
+      $("#layerOrder").innerHTML = `
+        <h3>Wear${count ? ` at ${escapeHtml(hourLabel(step.hour))}` : ""}</h3>
+        <ol>${piece(slots.top, "Base")}${mid ? piece(mid, "Mid") : ""}${shell ? piece(shell, "Outer") : ""}</ol>
+        ${step.carry.length ? `<h3>Carry</h3><ul>${step.carry.map((item) => `<li>${escapeHtml(item.name)}</li>`).join("")}</ul>` : ""}`;
+    };
+    times.onclick = (event) => {
+      const button = event.target.closest("[data-step]");
+      if (button) preview(Number(button.dataset.step));
+    };
+    preview(0);
+  }
+
   // At most two short sentences: what the day asks for, then what is worth
   // knowing about the pieces.
-  function whyLines(outfit) {
+  function whyLines(outfit, plan) {
     const lines = [];
     const day = outfit.day;
     const unit = appState.settings.weather.unit;
@@ -1144,18 +1239,22 @@
       const dry = outer && ["light", "protected"].includes(outer.rainProtection);
       const known = Number.isFinite(day.coldC);
       const swing = known ? day.warmC - day.coldC : 0;
-      const comesOff = outer && known && swing >= 6 && outfit.clo - Garments.cloOf(outer) >= Stylist.needFor(day.warmC) - 0.12;
+      const change = plan[1];
       if (day.snow) lines.push(dry ? `Snow today, so the ${kind(outer)}.` : "Snow today. Layer up and mind your shoes.");
-      else if (day.wet) lines.push(dry ? `Rain likely${rainFrom}, so the ${kind(outer)}.` : `Rain likely${rainFrom}. Take an umbrella.`);
-      else if (comesOff && day.warmHour === null) lines.push(`The ${kind(outer)} can come off later.`);
-      else if (comesOff) lines.push(day.coldHour < day.warmHour
-        ? `${degrees(day.coldC)} at ${hourLabel(day.coldHour)}, ${degrees(day.warmC)} by ${hourLabel(day.warmHour)}. The ${kind(outer)} can come off.`
-        : `${degrees(day.warmC)} at ${hourLabel(day.warmHour)}, ${degrees(day.coldC)} by ${hourLabel(day.coldHour)}. The ${kind(outer)} is for later.`);
+      else if (day.wet) lines.push(dry ? `Rain likely${rainFrom}. Bring the ${kind(outer)}.` : `Rain likely${rainFrom}. Take an umbrella.`);
+      else if (change) {
+        const added = change.wear.filter((item) => !plan[0].wear.includes(item));
+        const removed = change.carry.filter((item) => !plan[0].carry.includes(item));
+        const pieces = added.length ? added : removed;
+        const target = pieces.length === 2 ? "both layers" : `the ${kind(pieces[0])}`;
+        const action = added.length && removed.length ? "Switch layers" : `${added.length ? "Add" : "Take off"} ${target}`;
+        lines.push(`${action} around ${hourLabel(change.hour)} (${degrees(change.feelsC)}).`);
+      }
       else if (known && day.coldC <= 5) lines.push(`${degrees(day.coldC)} at its coldest, so ${outfit.midId && outfit.shellId ? "three layers" : (outer ? `the ${kind(outer)}` : "dress warm")}.`);
       else if (known && day.warmC >= 27) lines.push(`Up to ${degrees(day.warmC)}. Kept light.`);
       else if (known && outer) lines.push(`${degrees(day.coldC)} to ${degrees(day.warmC)}, so the ${kind(outer)}.`);
       else if (known) lines.push(swing >= 3 ? `${degrees(day.coldC)} to ${degrees(day.warmC)} today. No layers needed.` : `Around ${degrees(day.warmC)} today.`);
-      if (outfit.contextAssessment?.shortfall > 0.3) lines.push("It's the warmest your closet allows.");
+      if (outfit.contextAssessment?.shortfall > 0.3) lines.push("This may feel cold. Try a warmer piece.");
     }
     if (!day && !lines.length && resultState !== "logged") lines.push(currentEffectiveContext().ignored ? "Weather is off for today." : "No weather yet, so this is for a mild day.");
     if (outfit.sockMessage) lines.push("No clean socks go with these shoes.");
@@ -1185,14 +1284,14 @@
 
   function renderWeatherPill() {
     const pill = $("#weatherPill");
-    const day = currentOutfit?.day && resultState !== "empty" ? currentOutfit.day : currentDay();
+    const day = currentDay();
     const sky = skyFor(day);
     const context = currentEffectiveContext();
     const unit = appState.settings.weather.unit;
     const short = (value) => ContextEngine.formatTemperature(value, unit).replace(/[CF]$/, "");
     const range = day && Number.isFinite(day.coldC) ? (Math.round(day.warmC - day.coldC) >= 2 ? `${short(day.coldC).replace("°", "")}–${short(day.warmC)}` : short(day.warmC)) : "";
     const sign = day?.snow ? "Snow" : (day?.wet ? "Rain" : "");
-    const text = [range, sign].filter(Boolean).join(" · ") || (context.ignored ? "Weather off" : (appState.settings.weather.automatic ? "No weather yet" : "Add weather"));
+    const text = [range, sign].filter(Boolean).join(" · ") || (context.ignored ? "Weather off" : weatherBusy ? "Updating…" : (appState.settings.weather.automatic ? "No weather yet" : "Add weather"));
     pill.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${WEATHER_ICONS[{ rain: "rain", snow: "snow", cold: "cold" }[sky] || "plain"]}</svg><span>${escapeHtml(text)}</span>`;
     pill.setAttribute("aria-label", `Weather: ${text}. Adjust`);
     renderHours(day);
@@ -1259,6 +1358,8 @@
       return;
     }
     outfit.notices = noticesFor(request, outfit.items);
+    const { day, context, contextAssessment, warmthShift } = dressUp(outfit, outfit.occasion, outfit.buildAroundId);
+    Object.assign(outfit, { day, context, contextAssessment, warmthShift });
     todayState().touched = true;
     outfit.changedItemIds = [];
     showOutfit(outfit, { direction: "back", record: false });
@@ -2035,8 +2136,10 @@
     $("#staleWeatherControl").hidden = contextSession.mode !== "automatic" || freshness !== "stale";
     $("#refreshWeatherBtn").hidden = !weather.automatic && !weather.cached;
     $("#disableWeatherBtn").hidden = !weather.automatic && !weather.cached;
-    $("#useCurrentLocationBtn").disabled = weatherBusy;
-    $("#refreshWeatherBtn").disabled = weatherBusy;
+    const outdated = !weatherStorageCurrent();
+    $("#useCurrentLocationBtn").disabled = weatherBusy || outdated;
+    $("#refreshWeatherBtn").disabled = weatherBusy || outdated;
+    $("#disableWeatherBtn").disabled = outdated;
 
     let status = weatherMessage;
     if (weatherBusy) status = "Refreshing current conditions…";
@@ -2050,6 +2153,11 @@
     else if (!status) status = "No location request has been made.";
     $("#weatherStatus").textContent = status;
     renderWeatherStateCommunication(weather, freshness, effective);
+    if (outdated) {
+      $("#enableForecastBtn").disabled = true;
+      $("#weatherStatus").textContent = $("#weatherGenerateStatus").textContent =
+        "The saved closet changed or is unavailable. Reload this tab to update weather.";
+    }
   }
 
   function renderWeatherStateCommunication(weather, freshness, nextContext) {
@@ -2068,14 +2176,24 @@
     $("#weatherPreferenceStatus").textContent = `Automatic Weather: ${preference}`;
     $("#weatherAvailabilityStatus").textContent = `Current conditions: ${availability}`;
     $("#weatherEffectiveStatus").textContent = `Dressed for ${effectiveContextCommunication(effective)}.`;
+    const enable = $("#enableForecastBtn");
+    enable.hidden = weather.automatic && locationPermission !== "prompt";
+    enable.disabled = weatherBusy;
     let generateStatus = "";
-    const automaticForNextRoll = contextSession.mode === "automatic" && !contextSession.ignore;
-    if (weather.automatic && automaticForNextRoll && ["missing", "expired"].includes(freshness)) {
-      generateStatus = "The local forecast isn't available, so this is dressed for a mild day. You can enter the weather below.";
-    } else if (weather.automatic && automaticForNextRoll && freshness === "stale" && !nextContext?.active) {
-      generateStatus = "Cached conditions are stale; Fit Roulette will try to refresh before generation.";
-    } else if (!weather.automatic && nextContext?.source === "none") {
-      generateStatus = "Turn on the local forecast in Weather settings, or enter the weather below.";
+    if (weatherBusy) generateStatus = "Updating the forecast… You can still use Today.";
+    else if (!enable.hidden) {
+      generateStatus = "Get the forecast automatically when you open Today. Your rounded location goes directly to Open-Meteo. Fit Roulette never saves it.";
+      if (weatherMessage && !weather.automatic && locationPermission !== "unknown") generateStatus = weatherMessage + " " + generateStatus;
+    } else if (contextSession.mode === "automatic" && !contextSession.ignore) {
+      const day = currentDay();
+      if (day && weather.cached) {
+        const minutes = Math.max(0, Math.floor((weatherNow() - Date.parse(weather.cached.fetchedAt)) / 60000));
+        const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
+        const feels = nextContext.active && freshness === "fresh" && Number.isFinite(nextContext.effectiveTemperatureC)
+          ? `Feels like ${ContextEngine.formatTemperature(nextContext.effectiveTemperatureC, weather.unit)}. ` : "";
+        generateStatus = `${feels}${day.source === "forecast" ? "Forecast" : "Reading"} updated ${age}.`;
+      } else if (locationPermission === "denied") generateStatus = "Location is blocked. Allow it in your browser or enter the weather below.";
+      else generateStatus = "No forecast available. Today assumes mild weather until you reconnect or enter it below.";
     }
     $("#weatherGenerateStatus").textContent = generateStatus;
   }
@@ -2139,6 +2257,7 @@
       ? $("#contextExposure").value : "outdoors";
     contextSession.rainExpected = $("#expectRain").checked;
     contextSession.ignore = $("#ignoreWeather").checked;
+    if (contextSession.ignore || contextSession.mode === "manual") cancelWeather();
     weatherMessage = "";
     handleGenerationContextChange();
     renderWeatherControls();
@@ -2157,17 +2276,43 @@
     renderWeatherControls();
   }
 
+  function cancelWeather() {
+    weatherRevision += 1;
+    weatherClient.cancel();
+  }
+
+  function weatherForeground() {
+    return document.visibilityState !== "hidden" && document.documentElement.dataset?.view !== "insights";
+  }
+
   async function ensureAutomaticWeather(reason = "foreground", options = {}) {
     const force = options.force === true;
-    if (!force && !appState.settings.weather.automatic) return null;
-    if (!force && reason === "generation" && (contextSession.mode !== "automatic" || contextSession.ignore)) return null;
-    if (!force && ContextEngine.weatherFreshness(appState.settings.weather.cached, weatherNow()) === "fresh") {
+    if (storageWriteLocked || !weatherForeground() || !weatherStorageCurrent()) return null;
+    if (force) return refreshWeather({ ...options, reason, force: true });
+    const revision = weatherRevision;
+    if (["visible-resume", "pageshow", "today"].includes(reason)) {
+      startNewDay();
+      // A very fast return can race the cleanup of a cancelled request.
+      if (weatherRefreshPromise) await weatherRefreshPromise;
+    }
+    const allowed = () => revision === weatherRevision && appState.settings.weather.automatic
+      && contextSession.mode === "automatic" && !contextSession.ignore && weatherForeground() && weatherStorageCurrent();
+    if (!allowed()) return null;
+    // Recompute the remaining hours after sleep even if offline or throttled.
+    if (reason !== "generation" && resultState === "outfit" && currentOutfit
+      && JSON.stringify(currentOutfit.day) !== JSON.stringify(currentDay())) refreshReadyOutfit();
+    const cached = appState.settings.weather.cached;
+    const age = cached ? weatherNow() - Date.parse(cached.fetchedAt) : Infinity;
+    if (age >= 0 && age < ContextEngine.AUTO_REFRESH_MIN_MS) {
       renderWeatherControls();
       return true;
     }
-    if (force) return refreshWeather({ ...options, reason, force: true });
+    if (navigator.onLine === false) { renderWeatherControls(); return false; }
+    if (weatherRefreshPromise) return weatherRefreshPromise;
 
-    locationPermission = await ContextEngine.permissionState(navigator.permissions, navigator.geolocation);
+    const permission = await ContextEngine.permissionState(navigator.permissions, navigator.geolocation);
+    if (!allowed()) return null;
+    locationPermission = permission;
     if (["granted", "unsupported"].includes(locationPermission)) {
       return refreshWeather({ ...options, reason, force: false, userInitiated: false });
     }
@@ -2185,7 +2330,7 @@
   // forecast the refresh runs in the background. Without one, wait briefly.
   function resolveAutomaticContextForGeneration() {
     const refresh = Promise.resolve(ensureAutomaticWeather("generation"));
-    if (currentDay()?.source === "forecast") { refresh.catch(() => {}); return null; }
+    if (currentDay()) { refresh.catch(() => {}); return null; }
     return Promise.race([refresh, new Promise((resolve) => { setTimeout(resolve, 2500); })]);
   }
 
@@ -2197,33 +2342,34 @@
   }
 
   async function performWeatherRefresh(options = {}) {
-    const previousWeather = { ...appState.settings.weather };
-    const previousMode = contextSession.mode;
-    const previousAcceptStale = contextSession.acceptStale;
-    const previousSessionFetchedAt = weatherSessionFetchedAt;
+    const revision = weatherRevision;
+    const allowed = () => revision === weatherRevision && !storageWriteLocked && weatherForeground() && weatherStorageCurrent();
+    if (!allowed()) return false;
+    let previousWeather;
     weatherBusy = true;
     weatherMessage = "";
     renderWeatherControls();
     try {
-      const record = await weatherClient.refresh({ force: options.force === true, maximumAge: options.force ? 0 : ContextEngine.FRESH_MAX_MS });
+      const record = await weatherClient.refresh({ allowed, force: options.force === true, maximumAge: options.force ? 0 : ContextEngine.AUTO_REFRESH_MIN_MS });
+      if (!allowed()) return false;
+      previousWeather = { ...appState.settings.weather };
       appState.settings.weather.cached = record;
       appState.settings.weather.automatic = true;
-      contextSession.mode = "automatic";
-      contextSession.acceptStale = false;
-      weatherSessionFetchedAt = record.fetchedAt;
       locationPermission = "granted";
       if (!saveState()) throw Object.assign(new Error("Weather was fetched but could not be saved."), { code: "STORAGE_WRITE_FAILED" });
+      weatherSessionFetchedAt = record.fetchedAt;
+      if (options.userInitiated) contextSession.mode = "automatic";
+      if (contextSession.mode === "automatic") contextSession.acceptStale = false;
       weatherMessage = `Current conditions fetched ${formatContextTime(record.fetchedAt)}.`;
+      if (contextSession.mode !== "automatic" || contextSession.ignore) return true;
       handleGenerationContextChange();
       refreshReadyOutfit();
       return true;
     } catch (error) {
+      if (revision !== weatherRevision) return false;
       if (error?.code === "STORAGE_WRITE_FAILED") {
         weatherClient.recordPersistenceFailure?.("STORAGE_WRITE_FAILED");
         appState.settings.weather = previousWeather;
-        contextSession.mode = previousMode;
-        contextSession.acceptStale = previousAcceptStale;
-        weatherSessionFetchedAt = previousSessionFetchedAt;
       }
       if (error?.code === "REQUEST_CANCELLED") return false;
       if (error?.code === "SUCCESS_THROTTLED") {
@@ -2247,7 +2393,8 @@
   }
 
   function disableAutomaticWeather() {
-    weatherClient.cancel();
+    cancelWeather();
+    if (!weatherStorageCurrent()) { renderWeatherControls(); return; }
     const previousWeather = { ...appState.settings.weather };
     const previousMode = contextSession.mode;
     const previousAcceptStale = contextSession.acceptStale;
@@ -2268,6 +2415,7 @@
     }
     handleGenerationContextChange();
     renderWeatherControls();
+    if (!appState.settings.weather.automatic) refreshReadyOutfit();
   }
 
   function displayTemperatureValue(celsius, unit) {
@@ -2773,7 +2921,7 @@
   function persistEditorState(nextState) {
     try {
       SmartCloset.validateState(nextState);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+      writePrimary(JSON.stringify(nextState));
       return true;
     } catch (error) {
       console.error(error);
@@ -3658,8 +3806,8 @@
     const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId || "");
     if (today.touched) {
       // Your choice stays. The reasons beside it catch up with the weather.
-      const { day, context } = dressUp(currentOutfit, currentOutfit.occasion, currentOutfit.buildAroundId || "");
-      Object.assign(currentOutfit, { day, context, notices: noticesFor(request, currentOutfit.items) });
+      const { day, context, contextAssessment, warmthShift } = dressUp(currentOutfit, currentOutfit.occasion, currentOutfit.buildAroundId || "");
+      Object.assign(currentOutfit, { day, context, contextAssessment, warmthShift, notices: noticesFor(request, currentOutfit.items) });
       renderResult();
       return;
     }
@@ -3691,9 +3839,10 @@
     const day = currentDay();
     const context = loggableContext(day);
     const layerId = [outfit.shellId, outfit.midId].find((id) => id && id !== buildAroundId) || "";
-    const need = day && Number.isFinite(day.coldC) ? Stylist.needOf(Stylist.rules(day, occasionId), 0).cold : null;
+    const warmthShift = todayState().warmthShift + (signals.warmth?.shift || 0);
+    const need = day && Number.isFinite(day.coldC) ? Stylist.needOf(Stylist.rules(day, occasionId), warmthShift).cold : null;
     return {
-      ...outfit, occasion: occasionId, buildAroundId: buildAroundId || "", context, day,
+      ...outfit, occasion: occasionId, buildAroundId: buildAroundId || "", context, day, warmthShift,
       automaticLayerId: layerId, automaticLayerSuggested: Boolean(layerId), automaticLayerRemoved: false, optionalBeltRemoved: false,
       contextAssessment: { clo: outfit.clo, need, shortfall: need === null ? 0 : Math.max(0, Math.round((need - outfit.clo) * 100) / 100), sufficient: need === null || need - outfit.clo <= 0.25 },
       sockMessage: (outfit.missing || []).includes("socks") ? "No compatible socks are available for these shoes." : "", changeNote: "", notices: outfit.notices || []
@@ -4708,13 +4857,16 @@
     }
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(incoming));
+      writePrimary(JSON.stringify(incoming));
     } catch (error) {
       console.error(error);
       showToast("Import failed. Current closet data could not be replaced.");
       return { ok: false, error };
     }
 
+    weatherRevision += 1;
+    weatherClient.cancel();
+    weatherClient.resetRefreshState();
     appState = incoming;
     historyView?.reset();
     signals = raw.pickerRecord ? Signals.normalize(raw.pickerRecord) : { ...Signals.fresh(), lastBackupAt: signals.lastBackupAt };
@@ -4766,6 +4918,9 @@
     if (!saved) return;
     invalidateGenerationIndexes();
     historyView?.reset();
+    weatherRevision += 1;
+    weatherClient.cancel();
+    weatherClient.resetRefreshState();
     signals = Signals.fresh();
     saveSignals();
     trail = [];

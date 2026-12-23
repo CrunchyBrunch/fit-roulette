@@ -1,5 +1,13 @@
 # Changelog
 
+## Fit Roulette v2.3.0 &mdash; Layer Plan
+
+- Set up local weather once from Today or Settings. On open or resume, Today advances the saved forecast and automatically refreshes readings at least 15 minutes old when permission and connectivity allow. Manual and ignored weather take priority.
+- Open Layer plan on Today to see what goes on first and what to carry. Tap a forecast change to preview the outfit for that hour. Previews do not log or replace your outfit.
+- The picker checks room for every piece underneath. Keeping a sweater allows it to work as a base or a mid. Set Never Pair between a mid and outer layer if yours feel tight together.
+- Current Coverage counts compatible stacks when the selected conditions call for layers. The 50,000 candidate limit still applies.
+- Schema 5, backups, location permissions and manual logging stay unchanged. Garment fit and comfort are estimates. Physical iPhone and installed app checks remain open.
+
 ## Fit Roulette v2.2.0 &mdash; Outfit Calendar
 
 - Find logged outfits across dates by saved name, current name, type and color. Tap a piece to filter by its identity and combine pieces to see when they appeared together.

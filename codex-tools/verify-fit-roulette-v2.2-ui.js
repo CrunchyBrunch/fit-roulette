@@ -190,7 +190,7 @@ async function importedIds(browser, url) {
 
 // Serve the actual prior shell, then swap only the server's responses. An
 // existing installation must be able to cache the new module at a project path.
-async function upgrade(browser, server) {
+async function upgrade(browser, server, version, revision) {
   const current = server.listeners("request")[0];
   const prefix = "/fit-roulette/";
   const files = new Map();
@@ -201,7 +201,7 @@ async function upgrade(browser, server) {
     if (!old) return current(req, res);
     const file = new URL(req.url, "http://localhost").pathname.slice(1) || "index.html";
     if (!/^(?:icons\/[\w-]+\.png|[\w-]+\.(js|css|html|json))$/.test(file)) { res.writeHead(404); res.end(); return; }
-    if (!files.has(file)) files.set(file, execFileSync("git", ["show", "b24e7a36307365d3e2d345e08660dc88d3ee9a20:" + file]));
+    if (!files.has(file)) files.set(file, execFileSync("git", ["show", revision + ":" + file]));
     const mime = { html: "text/html", js: "text/javascript", css: "text/css", png: "image/png", json: "application/json" };
     res.writeHead(200, { "Content-Type": mime[file.split(".").pop()], "Cache-Control": "no-store" });
     res.end(files.get(file));
@@ -210,14 +210,14 @@ async function upgrade(browser, server) {
   const url = "http://127.0.0.1:" + server.address().port + prefix;
   const { page, context, errors } = await open(browser, url, { viewport: { width: 393, height: 852 } });
   try {
-    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.1.0"]);
+    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v" + version]);
     const primary = () => page.evaluate(() => [localStorage.getItem("fitRoulette.v1"), localStorage.getItem("fitRoulette.v1.recovery.schema5")]);
     const before = await primary();
     old = false;
     await page.reload();
     await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated" &&
-      navigator.serviceWorker.controller.scriptURL.endsWith("sw.js?v=2.2.0"));
-    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.2.0"]);
+      navigator.serviceWorker.controller.scriptURL.endsWith("sw.js?v=2.3.0"));
+    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.3.0"]);
     await context.setOffline(true);
     await page.close();
     const offline = await context.newPage();
@@ -227,7 +227,7 @@ async function upgrade(browser, server) {
     assert.deepEqual(await ids(offline), ["old"]);
     assert.deepEqual(await offline.evaluate(() => [localStorage.getItem("fitRoulette.v1"), localStorage.getItem("fitRoulette.v1.recovery.schema5")]), before);
     assert.deepEqual(errors, []);
-    console.log("PASS 2.1 installation to 2.2, offline new tab, data preserved");
+    console.log("PASS", version, "installation to 2.3, offline new tab, data preserved");
   } finally {
     await context.close();
     server.removeListener("request", release).on("request", current);
@@ -245,7 +245,10 @@ async function upgrade(browser, server) {
         await importedIds(browser, url);
         await check(browser, url, 320, "dark");
         await check(browser, url, 1080, "light");
-        if (type === chromium) await upgrade(browser, server);
+        if (type === chromium) {
+          await upgrade(browser, server, "2.1.0", "b24e7a36307365d3e2d345e08660dc88d3ee9a20");
+          await upgrade(browser, server, "2.2.0", "d4cd23fc7ec5316959164f7ba5bf6b8b429e3547");
+        }
       } finally { await browser.close(); }
     }
   } finally { server.close(); }

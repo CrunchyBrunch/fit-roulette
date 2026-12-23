@@ -337,7 +337,10 @@
       windy: Math.max(...hours.map((hour) => hour.windKph)) >= WIND_THRESHOLD_KPH,
       coldHour: hours[feels.indexOf(coldC)].hour, warmHour: hours[feels.indexOf(warmC)].hour,
       wetFromHour: damp.length && !raining ? damp[0].hour : null,
-      hours: hours.map((hour, at) => ({ hour: hour.hour, feelsC: feels[at], wet: damp.includes(hour) }))
+      hours: hours.map((hour, at) => ({
+        hour: hour.hour, feelsC: feels[at], windy: hour.windKph >= WIND_THRESHOLD_KPH,
+        wet: damp.includes(hour) || (raining && !context.rainExpected && at === 0 && hour.hour === now.getHours())
+      }))
     };
   }
 
@@ -553,8 +556,15 @@
         cancelled = false;
         activeController = typeof AbortController === "function" ? new AbortController() : null;
         let timeoutId = null;
+        const checkActive = () => {
+          if (cancelled || refreshOptions?.allowed?.() === false) {
+            throw contextError("REQUEST_CANCELLED", "Weather request was cancelled.");
+          }
+        };
         try {
+          checkActive();
           const coordinates = await locate(geolocation, timeoutMs, refreshOptions?.maximumAge, activeController?.signal);
+          checkActive();
           const latitude = roundCoordinate(coordinates.latitude);
           const longitude = roundCoordinate(coordinates.longitude);
           const url = new URL(PROVIDER_URL);
@@ -578,6 +588,7 @@
             throw contextError("PROVIDER_ERROR", `Weather provider returned ${response?.status || "an error"}.`);
           }
           const payload = await response.json();
+          checkActive();
           const record = normalizeProviderResponse(payload, { fetchedAt: now() });
           if (!force) lastAutomaticSuccess = now();
           lastAutomaticFailure = 0;
