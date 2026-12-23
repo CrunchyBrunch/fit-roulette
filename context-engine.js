@@ -337,7 +337,10 @@
       windy: Math.max(...hours.map((hour) => hour.windKph)) >= WIND_THRESHOLD_KPH,
       coldHour: hours[feels.indexOf(coldC)].hour, warmHour: hours[feels.indexOf(warmC)].hour,
       wetFromHour: damp.length && !raining ? damp[0].hour : null,
-      hours: hours.map((hour, at) => ({ hour: hour.hour, feelsC: feels[at], wet: damp.includes(hour) }))
+      hours: hours.map((hour, at) => ({
+        hour: hour.hour, feelsC: feels[at], windy: hour.windKph >= WIND_THRESHOLD_KPH,
+        wet: damp.includes(hour) || (raining && !context.rainExpected && at === 0 && hour.hour === now.getHours())
+      }))
     };
   }
 

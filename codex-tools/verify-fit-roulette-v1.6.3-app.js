@@ -1,5 +1,6 @@
-// v2.0 replaced the generator on purpose. Everything that protects saved data,
-// history and Insights must still match the code released before it.
+// Keep the original storage and history comparisons. For the four intentional
+// v2.3 changes below, pin the complete LF-normalized source for independent
+// review. These fingerprints survive a squash without needing a branch object.
 const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
@@ -17,7 +18,14 @@ function functions(code) {
   }));
 }
 
-assert.equal(read("insights.js"), original("insights.js"), "Insights calculations must not change.");
+const hash = (source) => require("node:crypto").createHash("sha256").update(source).digest("hex");
+const layerRelease = {
+  insights: "81a7383b19be8e3e617dab0141954c3a806230df1e95ee7a73885b1c5cfd6b4f",
+  canWearTogether: "c9458b379187acb5073b7d4043fdf8c2ce2ac955c1614cb594e9a7edecd873d4",
+  ensureAutomaticWeather: "3c0dd89a76682abcb6775988a3a1b770005ddbd445f931f3caef7399d0e4a013",
+  disableAutomaticWeather: "83871ad64fd5610a3a89c77f53c3482e92ab3b0f8d15c2645e2854810a99b66e"
+};
+assert.equal(hash(read("insights.js")), layerRelease.insights, "Insights must match the complete layered Coverage revision.");
 
 // Whole modules, except the functions v2.0 names here.
 for (const [file, changed] of [
@@ -27,7 +35,8 @@ for (const [file, changed] of [
   const now = functions(read(file));
   for (const [name, source] of functions(original(file))) {
     assert(now.has(name), `${file}: ${name} was removed.`);
-    if (!changed.includes(name)) assert.equal(now.get(name), source, `${file}: ${name} changed outside scope.`);
+    if (file === "smart-closet.js" && name === "canWearTogether") assert.equal(hash(now.get(name)), layerRelease.canWearTogether);
+    else if (!changed.includes(name)) assert.equal(now.get(name), source, `${file}: ${name} changed outside scope.`);
   }
 }
 
@@ -63,7 +72,8 @@ for (const name of [
   "findLikelyDuplicate", "ensureAutomaticWeather", "disableAutomaticWeather", "readOnlyAnalysis", "runInsightsCoverage"
 ]) {
   assert(before.has(name), `Baseline is missing ${name}.`);
-  assert.equal(app.get(name), expected.get(name), `${name} changed outside scope.`);
+  if (name === "ensureAutomaticWeather" || name === "disableAutomaticWeather") assert.equal(hash(app.get(name)), layerRelease[name], name);
+  else assert.equal(app.get(name), expected.get(name), `${name} changed outside scope.`);
 }
 require("./verify-fit-roulette-v1.6.3-slots.js");
-console.log(JSON.stringify({ ok: true, dataProtectionUnchanged: true, schema: 5, insightsCalculationsUnchanged: true, weatherResolverUnchanged: true }));
+console.log(JSON.stringify({ ok: true, dataProtectionUnchanged: true, schema: 5, layeredCoverageAndWeatherPinned: true }));

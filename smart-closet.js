@@ -724,14 +724,12 @@
     const categoryB = normalizeCategory(itemB.category);
     if (!CATEGORIES[categoryA] || !CATEGORIES[categoryB]) return false;
     if (categoryA !== categoryB) return true;
-    if (categoryA !== "top") return false;
-    const rolesA = Array.isArray(itemA.layerRoles) ? itemA.layerRoles : [];
-    const rolesB = Array.isArray(itemB.layerRoles) ? itemB.layerRoles : [];
-    const aCanBase = rolesA.includes("base");
-    const bCanBase = rolesB.includes("base");
-    const aCanLayer = rolesA.some((role) => ["mid", "outer"].includes(role));
-    const bCanLayer = rolesB.some((role) => ["mid", "outer"].includes(role));
-    return (aCanBase && bCanLayer) || (bCanBase && aCanLayer);
+    if (categoryA === "layer" || categoryA === "top") {
+      const a = Garments.roles(itemA);
+      const b = Garments.roles(itemB);
+      return (a.base && b.layer) || (b.base && a.layer) || (a.mid && b.shell) || (b.mid && a.shell);
+    }
+    return false;
   }
 
   function setRelationship(state, itemA, itemB, type, now) {
@@ -751,6 +749,13 @@
     const result = { valid: true, score: 0, reasons: [], hardReason: "" };
     if (!items.every((item) => item.occasions.includes(occasionId))) return hardFailure(result, "One or more items exclude this occasion.");
     if (!items.every((item) => item.status === "available")) return hardFailure(result, "One or more items are not available.");
+    const uppers = items.filter((item) => ["top", "layer"].includes(item.category));
+    // A style-only comparison can contain two base-only tops. Check physical
+    // room only for a base with a possible layer, as in Current Coverage.
+    if (Garments && uppers.length > 1 && uppers.some((item) => Garments.roles(item).base)
+      && uppers.some((item) => Garments.roles(item).layer) && !Garments.stackOf(uppers)) {
+      return hardFailure(result, "These pieces do not fit in order from base to outer layer.");
+    }
     for (let i = 0; i < items.length; i += 1) {
       for (let j = i + 1; j < items.length; j += 1) {
         if (Garments?.cannotStack(items[i], items[j])) return hardFailure(result, `${items[i].name} does not layer with ${items[j].name}.`);
