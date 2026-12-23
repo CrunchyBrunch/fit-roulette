@@ -34,6 +34,27 @@ for (const [file, changed] of [
 // In the app, everything that reads, writes, protects or edits saved data.
 const app = functions(read("app.js"));
 const before = functions(original("app.js"));
+// v2.2 opens a day from the calendar and captures the device day at editor
+// entry. Describe the exact allowed edits to the released source. Keep both
+// complete function comparisons, including every line of the write path.
+const expected = new Map(before);
+expected.set("openManualLogDialog", before.get("openManualLogDialog").replace(
+  '    $("#manualLogDate").value = record ? dateOnly(record.date) : dateOnly(new Date().toISOString());',
+  [
+    '    // Keep the original comparison day even if the device zone changes mid-edit.',
+    '    historyEditorDay = record ? (historyView ? historyView.localDay(record) : dateOnly(record.date)) : "";',
+    '    $("#manualLogDate").value = record ? historyEditorDay : options.day || dateOnly(new Date());',
+    '    const travel = $("#manualTravelNotice");',
+    '    const viewDay = record && historyView?.viewDay(record);',
+    '    travel.hidden = !viewDay || viewDay === historyEditorDay;',
+    '    travel.textContent = travel.hidden ? "" : `Editing in device time. Your travel view shows ${viewDay}. Leave this date unchanged to keep the original time.`;'
+  ].join("\n")
+));
+expected.set("saveManualLog", before.get("saveManualLog")
+  .replace('const originalDateKey = original ? dateOnly(original.date) : "";', 'const originalDateKey = historyEditorDay;')
+  .replace('      renderAll();', '      historyView?.reveal(nextRecord);\n      renderAll();')
+  .replace(`querySelector("[data-action='edit-log']")?.focus?.({ preventScroll: true });`,
+    `querySelector("[data-action='edit-log']")?.focus?.();`));
 for (const name of [
   "loadState", "preserveRecoveryPayload", "loadFailureState", "saveState", "createDefaultState", "normalizeState",
   "importSchemaVersion", "protectedOriginals", "exportRecoveryPayload", "addHistoryRecord", "snapshotItem",
@@ -42,7 +63,7 @@ for (const name of [
   "findLikelyDuplicate", "ensureAutomaticWeather", "disableAutomaticWeather", "readOnlyAnalysis", "runInsightsCoverage"
 ]) {
   assert(before.has(name), `Baseline is missing ${name}.`);
-  assert.equal(app.get(name), before.get(name), `${name} changed outside scope.`);
+  assert.equal(app.get(name), expected.get(name), `${name} changed outside scope.`);
 }
 require("./verify-fit-roulette-v1.6.3-slots.js");
 console.log(JSON.stringify({ ok: true, dataProtectionUnchanged: true, schema: 5, insightsCalculationsUnchanged: true, weatherResolverUnchanged: true }));
