@@ -22,4 +22,4 @@ Verify each suspected defect against the code. Combine duplicates. Give the affe
 - **Block** on credible data loss, privacy exposure, broken user paths, contract violations or missing required evidence. Describe the smallest test that would clear it.
 - **Follow up** on nonblocking improvements. Omit style preferences and unsupported speculation.
 
-Return pass, changes requested or blocked with reviewer identity, full base and head SHAs, checks and limits. Preserve unresolved findings across revisions. The PR author records the result on GitHub if the reviewer lacks write access. Reviewers do not edit the branch or authorize deployment.
+Return pass, changes requested or blocked with reviewer identity, full base and head SHAs, checks and limits. Preserve unresolved findings across revisions. Link the reviewer's own GitHub review when available. For a read-only reviewer, attribute the verdict and summarize evidence on the PR. Reviewers do not edit the branch or authorize deployment.
