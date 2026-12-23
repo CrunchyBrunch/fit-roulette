@@ -1476,12 +1476,12 @@
       if (source === "unresolved") return '<span class="small-meta">Missing garment reference</span>';
       const fallback = source === "current" ? "Current details" : alias ? "Now " + alias : "";
       const pinned = pins.has(id);
-      return `<button type="button" data-action="pin" data-piece="${escapeAttribute(id)}" data-name="${escapeAttribute(name)}"
+      return `<button type="button" data-action="pin"
         aria-pressed="${pinned}"><span class="visually-hidden">Filter by </span>${escapeHtml(name)}
         ${fallback ? `<small>${escapeHtml(fallback)}</small>` : ""}</button>`;
     }).join("");
     return `
-      <article class="history-card" data-log-id="${escapeAttribute(record.id)}">
+      <article class="history-card">
         ${figure ? `<div class="history-figure" aria-hidden="true">${figure}</div>` : ""}
         <div class="history-body">
           <div class="history-topline">
@@ -2303,7 +2303,7 @@
     if (!button) return;
     const card = button.closest("[data-log-id]");
     const logId = card?.dataset.logId;
-    if (!logId) return;
+    if (!logId || appState.history.filter((record) => record.id === logId).length !== 1) return;
     if (button.dataset.action === "edit-log") openManualLogDialog({ historyId: logId, invoker: button });
     else if (button.dataset.action === "delete-log") deleteHistoryRecord(logId);
   }
@@ -4219,9 +4219,11 @@
       .sort(sortItems);
     const filteredItems = items.filter((item) => matchesClosetSearch(item, manualItemSearch));
 
+    const renderedIds = [];
     $("#manualItemPicker").innerHTML = CATEGORY_ORDER.map((category) => {
       const categoryItems = filteredItems.filter((item) => item.category === category);
       if (!categoryItems.length) return "";
+      for (const item of categoryItems) renderedIds.push(item.id);
       const selectedNames = categoryItems.filter((item) => manualSelectedItemIds.has(item.id)).map((item) => item.name);
       const open = manualItemSearch.trim() ? true : manualCategoryOpenState.get(category) === true;
       return `
@@ -4236,7 +4238,7 @@
           <div class="manual-choice-list">
             ${categoryItems.map((item) => `
               <label class="check-pill">
-                <input type="checkbox" name="manualItem" value="${escapeAttribute(item.id)}" ${manualSelectedItemIds.has(item.id) ? "checked" : ""}>
+                <input type="checkbox" name="manualItem" ${manualSelectedItemIds.has(item.id) ? "checked" : ""}>
                 <span>${escapeHtml(item.name)}${isAvailable(item) ? "" : ` (${escapeHtml(item.status)})`}</span>
               </label>
             `).join("")}
@@ -4244,6 +4246,8 @@
         </details>
       `;
     }).join("");
+    // HTML tokenization would normalize carriage returns in imported IDs.
+    $$("input[name='manualItem']", $("#manualItemPicker")).forEach((input, i) => { input.value = renderedIds[i]; });
     $$('[data-manual-category]', $("#manualItemPicker")).forEach((details) => {
       details.addEventListener("toggle", () => {
         if (!manualItemSearch.trim()) manualCategoryOpenState.set(details.dataset.manualCategory, details.open);
@@ -4290,8 +4294,9 @@
     const selectedItems = [...manualSelectedItemIds].map(manualEditorItem).filter(Boolean);
     $("#manualSelectedCount").textContent = `${selectedItems.length} ${selectedItems.length === 1 ? "garment" : "garments"} selected`;
     $("#manualSelectedSummary").innerHTML = selectedItems.length
-      ? selectedItems.map((item) => `<button class="selected-item-pill" type="button" data-remove-manual-item="${escapeAttribute(item.id)}" aria-label="Remove ${escapeAttribute(item.name)} from logged outfit"><span>${escapeHtml(item.name)}${item.missing ? " (missing reference)" : ""}</span><span aria-hidden="true">×</span></button>`).join("")
+      ? selectedItems.map((item) => `<button class="selected-item-pill" type="button" aria-label="Remove ${escapeAttribute(item.name)} from logged outfit"><span>${escapeHtml(item.name)}${item.missing ? " (missing reference)" : ""}</span><span aria-hidden="true">×</span></button>`).join("")
       : `<span class="small-meta">Selected garments stay visible here while you search.</span>`;
+    $$(".selected-item-pill", $("#manualSelectedSummary")).forEach((button, i) => { button.dataset.removeManualItem = selectedItems[i].id; });
     const conflicts = window.FitRouletteManualSlots.conflicts(selectedItems);
     const notice = $("#manualSlotNotice");
     notice.hidden = !conflicts.length;
