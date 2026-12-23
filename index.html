@@ -12,7 +12,7 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-    <link rel="stylesheet" href="./styles.css?v=2.0.0">
+    <link rel="stylesheet" href="./styles.css?v=2.1.0">
   </head>
   <body>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAction" type="button" hidden></button></div>
@@ -126,18 +126,22 @@
             <button type="button" data-segment="insights">Insights</button>
           </div>
           <h2 id="insightsTitle" class="visually-hidden">Insights</h2>
-          <p class="insights-intro">Explore your closet and the outfits you’ve logged. Everything stays on this device; looking around here won’t change your next fit.</p>
 
-          <section class="insights-overview" aria-labelledby="insightsOverviewTitle">
+          <section id="closetReplay" class="closet-replay" aria-label="Closet Replay">
+            <p>Closet Replay is unavailable until the local analysis module loads. Your saved data is unchanged.</p>
+          </section>
+
+          <details class="replay-library insights-overview">
+            <summary id="insightsOverviewTitle">Your closet right now <span>Inventory and logged activity</span></summary>
             <div class="insights-group-heading">
               <div>
                 <p class="insight-type">At a glance</p>
-                <h3 id="insightsOverviewTitle">Your closet right now</h3>
+                <h3>Inventory and activity summaries</h3>
               </div>
             </div>
             <div id="insightsHero" class="insights-hero-grid"></div>
             <div id="insightsVisuals" class="insights-visual-grid"></div>
-          </section>
+          </details>
 
           <details class="insights-disclosure insights-group">
             <summary>
@@ -786,17 +790,18 @@
     <script>
       // Register before application initialization so an older cached bundle can upgrade safely.
       if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-        navigator.serviceWorker.register("./sw.js?v=2.0.0", { updateViaCache: "none" }).catch(() => {});
+        navigator.serviceWorker.register("./sw.js?v=2.1.0", { updateViaCache: "none" }).catch(() => {});
       }
     </script>
-    <script src="./garments.js?v=2.0.0" defer></script>
-    <script src="./context-engine.js?v=2.0.0" defer></script>
-    <script src="./smart-closet.js?v=2.0.0" defer></script>
-    <script src="./insights.js?v=2.0.0" defer></script>
-    <script src="./manual-slots.js?v=2.0.0" defer></script>
-    <script src="./stylist.js?v=2.0.0" defer></script>
-    <script src="./signals.js?v=2.0.0" defer></script>
-    <script src="./art.js?v=2.0.0" defer></script>
-    <script src="./app.js?v=2.0.0" defer></script>
+    <script src="./garments.js?v=2.1.0" defer></script>
+    <script src="./context-engine.js?v=2.1.0" defer></script>
+    <script src="./smart-closet.js?v=2.1.0" defer></script>
+    <script src="./insights.js?v=2.1.0" defer></script>
+    <script src="./manual-slots.js?v=2.1.0" defer></script>
+    <script src="./replay.js?v=2.1.0" defer></script>
+    <script src="./stylist.js?v=2.1.0" defer></script>
+    <script src="./signals.js?v=2.1.0" defer></script>
+    <script src="./art.js?v=2.1.0" defer></script>
+    <script src="./app.js?v=2.1.0" defer></script>
   </body>
 </html>
