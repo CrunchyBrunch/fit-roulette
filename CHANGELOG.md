@@ -1,5 +1,12 @@
 # Changelog
 
+## Fit Roulette v2.2.0 &mdash; Outfit Calendar
+
+- Find logged outfits across dates by saved name, current name, type and color. Tap a piece to filter by its identity and combine pieces to see when they appeared together.
+- Open a day to see each log. The calendar shows ordered top, bottom and shoe colors when available. The list works independently. Questionable dates stay available under Check dates.
+- View timed logs in another time zone for a trip. Manually chosen dates stay fixed. The picker, Insights, schema 5 and backups are unchanged. No new location access or persisted filters.
+- Physical iPhone Safari, VoiceOver, native controls, safe areas and installed-PWA upgrades and offline launches still need device checks.
+
 ## Fit Roulette v2.1.0 &mdash; Closet Replay
 
 - Insights opens with a transparent Closet Score: the percentage of distinct logged top/bottom/shoe trios with a one-piece variation elsewhere in history. Withheld below three distinct trios or three local logged days; not a wardrobe grade.
