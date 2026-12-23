@@ -145,6 +145,7 @@
   let storageWriteLocked = false;
   let loadIssue = null;
   let migrationInfo = { migrated: false, recoveryCreated: false };
+  let primaryBytes = null;
   let appState = loadState();
   let currentOutfit = null;
   let resultState = "empty";
@@ -508,14 +509,20 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         if (document.documentElement.dataset?.view === "history") historyView?.resume();
-        startNewDay();
         ensureAutomaticWeather("visible-resume");
         renderInsights();
+      } else cancelWeather();
+    });
+    window.addEventListener("pagehide", cancelWeather);
+    window.addEventListener("storage", (event) => {
+      if (event.key !== STORAGE_KEY && event.key !== null) return;
+      if (!weatherStorageCurrent()) {
+        cancelWeather();
+        renderWeatherControls();
       }
     });
     window.addEventListener("pageshow", () => {
       if (document.documentElement.dataset?.view === "history") historyView?.resume();
-      startNewDay();
       ensureAutomaticWeather("pageshow");
     });
     window.addEventListener("online", () => ensureAutomaticWeather("online"));
@@ -648,12 +655,17 @@
     $("#screenTitle").textContent = SCREEN_TITLES[screenName] || "Fit Roulette";
     $("#screenEyebrow").textContent = screenName === "generate" ? todayLabel() : "";
     const root = document.documentElement;
+    const previousView = root.dataset?.view;
     if (root.dataset) root.dataset.view = screenName;
     if (screenName === "history") {
       historyView ||= window.FitRouletteHistory.create({ getState: () => appState, escapeHtml, card: historyCard });
       historyView.refresh();
     }
-    if (screenName === "insights") showReplay();
+    if (screenName === "insights") {
+      cancelWeather();
+      showReplay();
+    }
+    if (screenName === "generate" && previousView && previousView !== "generate") ensureAutomaticWeather("today");
     $$("[data-segment]").forEach((button) => {
       if (button.dataset.segment === screenName) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -697,11 +709,24 @@
     performGenerationAndRender({ mode: "generate", keepShifts: true });
   }
 
+  // Weather shares the closet's storage key. Remember the exact bytes we read
+  // or successfully wrote so an old tab cannot save a forecast over a newer log.
+  function writePrimary(bytes) {
+    localStorage.setItem(STORAGE_KEY, bytes);
+    primaryBytes = bytes;
+  }
+
+  function weatherStorageCurrent() {
+    try { return primaryBytes !== null && primaryBytes === localStorage.getItem(STORAGE_KEY); }
+    catch { return false; }
+  }
+
   function loadState() {
     const saved = localStorage.getItem(STORAGE_KEY);
+    primaryBytes = saved;
     if (!saved) {
       const fresh = createDefaultState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      writePrimary(JSON.stringify(fresh));
       return fresh;
     }
 
@@ -738,7 +763,7 @@
       }
       const result = SmartCloset.migrateAndValidate(raw);
       if (result.migrated) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(result.state));
+        writePrimary(JSON.stringify(result.state));
         migrationInfo.migrated = true;
       }
       return result.state;
@@ -781,7 +806,7 @@
     }
     try {
       SmartCloset.validateState(appState);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      writePrimary(JSON.stringify(appState));
       return true;
     } catch (error) {
       console.error(error);
@@ -2111,8 +2136,10 @@
     $("#staleWeatherControl").hidden = contextSession.mode !== "automatic" || freshness !== "stale";
     $("#refreshWeatherBtn").hidden = !weather.automatic && !weather.cached;
     $("#disableWeatherBtn").hidden = !weather.automatic && !weather.cached;
-    $("#useCurrentLocationBtn").disabled = weatherBusy;
-    $("#refreshWeatherBtn").disabled = weatherBusy;
+    const outdated = !weatherStorageCurrent();
+    $("#useCurrentLocationBtn").disabled = weatherBusy || outdated;
+    $("#refreshWeatherBtn").disabled = weatherBusy || outdated;
+    $("#disableWeatherBtn").disabled = outdated;
 
     let status = weatherMessage;
     if (weatherBusy) status = "Refreshing current conditions…";
@@ -2126,6 +2153,11 @@
     else if (!status) status = "No location request has been made.";
     $("#weatherStatus").textContent = status;
     renderWeatherStateCommunication(weather, freshness, effective);
+    if (outdated) {
+      $("#enableForecastBtn").disabled = true;
+      $("#weatherStatus").textContent = $("#weatherGenerateStatus").textContent =
+        "The saved closet changed or is unavailable. Reload this tab to update weather.";
+    }
   }
 
   function renderWeatherStateCommunication(weather, freshness, nextContext) {
@@ -2225,10 +2257,7 @@
       ? $("#contextExposure").value : "outdoors";
     contextSession.rainExpected = $("#expectRain").checked;
     contextSession.ignore = $("#ignoreWeather").checked;
-    if (contextSession.ignore || contextSession.mode === "manual") {
-      weatherRevision += 1;
-      weatherClient.cancel();
-    }
+    if (contextSession.ignore || contextSession.mode === "manual") cancelWeather();
     weatherMessage = "";
     handleGenerationContextChange();
     renderWeatherControls();
@@ -2247,14 +2276,27 @@
     renderWeatherControls();
   }
 
+  function cancelWeather() {
+    weatherRevision += 1;
+    weatherClient.cancel();
+  }
+
+  function weatherForeground() {
+    return document.visibilityState !== "hidden" && document.documentElement.dataset?.view !== "insights";
+  }
+
   async function ensureAutomaticWeather(reason = "foreground", options = {}) {
     const force = options.force === true;
-    if (storageWriteLocked) return null;
+    if (storageWriteLocked || !weatherForeground() || !weatherStorageCurrent()) return null;
     if (force) return refreshWeather({ ...options, reason, force: true });
     const revision = weatherRevision;
+    if (["visible-resume", "pageshow", "today"].includes(reason)) {
+      startNewDay();
+      // A very fast return can race the cleanup of a cancelled request.
+      if (weatherRefreshPromise) await weatherRefreshPromise;
+    }
     const allowed = () => revision === weatherRevision && appState.settings.weather.automatic
-      && contextSession.mode === "automatic" && !contextSession.ignore && document.visibilityState !== "hidden"
-      && document.documentElement.dataset?.view !== "insights";
+      && contextSession.mode === "automatic" && !contextSession.ignore && weatherForeground() && weatherStorageCurrent();
     if (!allowed()) return null;
     // Recompute the remaining hours after sleep even if offline or throttled.
     if (reason !== "generation" && resultState === "outfit" && currentOutfit
@@ -2301,13 +2343,15 @@
 
   async function performWeatherRefresh(options = {}) {
     const revision = weatherRevision;
+    const allowed = () => revision === weatherRevision && !storageWriteLocked && weatherForeground() && weatherStorageCurrent();
+    if (!allowed()) return false;
     let previousWeather;
     weatherBusy = true;
     weatherMessage = "";
     renderWeatherControls();
     try {
-      const record = await weatherClient.refresh({ force: options.force === true, maximumAge: options.force ? 0 : ContextEngine.AUTO_REFRESH_MIN_MS });
-      if (revision !== weatherRevision) return false;
+      const record = await weatherClient.refresh({ allowed, force: options.force === true, maximumAge: options.force ? 0 : ContextEngine.AUTO_REFRESH_MIN_MS });
+      if (!allowed()) return false;
       previousWeather = { ...appState.settings.weather };
       appState.settings.weather.cached = record;
       appState.settings.weather.automatic = true;
@@ -2349,8 +2393,8 @@
   }
 
   function disableAutomaticWeather() {
-    weatherRevision += 1;
-    weatherClient.cancel();
+    cancelWeather();
+    if (!weatherStorageCurrent()) { renderWeatherControls(); return; }
     const previousWeather = { ...appState.settings.weather };
     const previousMode = contextSession.mode;
     const previousAcceptStale = contextSession.acceptStale;
@@ -2877,7 +2921,7 @@
   function persistEditorState(nextState) {
     try {
       SmartCloset.validateState(nextState);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+      writePrimary(JSON.stringify(nextState));
       return true;
     } catch (error) {
       console.error(error);
@@ -4813,7 +4857,7 @@
     }
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(incoming));
+      writePrimary(JSON.stringify(incoming));
     } catch (error) {
       console.error(error);
       showToast("Import failed. Current closet data could not be replaced.");

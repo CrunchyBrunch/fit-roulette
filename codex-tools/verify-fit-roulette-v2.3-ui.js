@@ -120,6 +120,119 @@ async function automaticWeather(browser, url) {
   } finally { await context.close(); }
 }
 
+// Pause on either side of the provider boundary. Even a provider that ignores
+// AbortSignal must not be able to commit a late result or throttle the retry.
+async function interruptedWeather(browser, url) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block", reducedMotion: "reduce" });
+  try {
+    await context.addInitScript((payload) => {
+      window.__FIT_ROULETTE_TESTING__ = true;
+      if (!localStorage.getItem("fitRoulette.v1")) localStorage.setItem("fitRoulette.v1", payload);
+      Object.defineProperty(navigator, "permissions", { value: { query: async () => ({ state: "granted" }) } });
+      window.locations = window.calls = 0;
+      window.pause = "location";
+      navigator.geolocation.getCurrentPosition = (done) => {
+        window.locations++;
+        const finish = () => done({ coords: { latitude: 12.345678, longitude: 45.678912 } });
+        if (window.pause === "location") window.release = finish;
+        else finish();
+      };
+      window.fetch = async (target) => {
+        if (!String(target).startsWith("https://api.open-meteo.com/")) throw Error("Unexpected request");
+        window.calls++;
+        if (window.pause === "provider") await new Promise((resolve) => { window.release = resolve; });
+        return { ok: true, json: async () => ({ current: { temperature_2m: 28, apparent_temperature: 28,
+          precipitation: 0, rain: 0, showers: 0, snowfall: 0, weather_code: 0, wind_speed_10m: 1, is_day: 1 } }) };
+      };
+    }, JSON.stringify(closet()));
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.clock.setFixedTime(now);
+    await page.goto(url);
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("fitRoulette.signals.v1"))?.taste);
+    const visible = (state) => page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+    const start = async (phase) => {
+      await page.evaluate((value) => {
+        window.release = null;
+        window.pause = value;
+        window.dispatchEvent(new Event("online"));
+      }, phase);
+      await page.waitForFunction(() => Boolean(window.release));
+    };
+    const saved = () => page.evaluate(() => localStorage.getItem("fitRoulette.v1"));
+    let minute = 0;
+    for (const phase of ["location", "provider"]) for (const reason of ["hidden", "insights"]) {
+      minute += 20;
+      const time = new Date(now.getTime() + minute * 60000);
+      await page.clock.setFixedTime(time);
+      await start(phase);
+      if (reason === "hidden") await visible("hidden");
+      else {
+        await page.click('[data-screen="history"]');
+        await page.click('#screen-history [data-segment="insights"]');
+      }
+      const snapshot = () => page.evaluate(() => [window.calls, localStorage.getItem("fitRoulette.v1"),
+        localStorage.getItem("fitRoulette.signals.v1"), window.__fitRouletteTest.getCurrentOutfit().items.map((i) => i.id)]);
+      const before = await snapshot();
+      await page.evaluate(() => { window.pause = ""; window.release(); });
+      await page.waitForFunction(() => !document.querySelector("#refreshWeatherBtn").disabled);
+      assert.deepEqual(await snapshot(), before, phase + " interrupted by " + reason);
+      if (reason === "hidden") await visible("visible");
+      else await page.click('[data-screen="generate"]');
+      await page.waitForFunction((at) => JSON.parse(localStorage.getItem("fitRoulette.v1")).settings.weather.cached.fetchedAt === at, time.toISOString());
+      assert.equal(await page.evaluate(() => window.calls), before[0] + 1);
+    }
+    // A same-tab log during a refresh is retained. A different tab's save
+    // invalidates weather in this tab even if the storage event arrives late.
+    await page.clock.setFixedTime(new Date(now.getTime() + 100 * 60000));
+    await start("provider");
+    await page.click("#logBtn");
+    await page.evaluate(() => window.release());
+    await page.waitForFunction(() => !document.querySelector("#refreshWeatherBtn").disabled);
+    const local = JSON.parse(await saved());
+    assert.equal(local.history.length, 1);
+    assert.equal(local.settings.weather.cached.fetchedAt, new Date(now.getTime() + 100 * 60000).toISOString());
+    await page.waitForTimeout(650); // The app ignores accidental taps for 600 ms after logging.
+    await page.click("#undoLogBtn");
+    assert.equal(JSON.parse(await saved()).history.length, 0);
+    const lateResponse = await context.newPage();
+    await lateResponse.goto(url);
+    await lateResponse.evaluate(() => { window.pause = "provider"; });
+    await page.clock.setFixedTime(new Date(now.getTime() + 120 * 60000));
+    await start("location");
+    await lateResponse.evaluate(() => window.dispatchEvent(new Event("online")));
+    await lateResponse.waitForFunction(() => Boolean(window.release));
+    await page.clock.setFixedTime(new Date(now.getTime() + 100 * 60000));
+    const other = await context.newPage();
+    await other.goto(url);
+    await other.click("#logBtn");
+    await other.click('[data-screen="settings"]');
+    await other.click("#disableWeatherBtn");
+    const changed = await saved();
+    assert.equal(JSON.parse(changed).history.length, 1);
+    assert.equal(JSON.parse(changed).settings.weather.automatic, false);
+    assert.equal(await lateResponse.evaluate(() => window.calls), 1);
+    await lateResponse.evaluate(() => window.release());
+    await lateResponse.waitForFunction(() => !window.__fitRouletteTest.getWeatherRefreshState().inFlight);
+    assert.equal(await saved(), changed);
+    const counts = () => page.evaluate(() => [window.locations, window.calls]);
+    const before = await counts();
+    await page.evaluate(() => { window.pause = ""; window.release(); });
+    await page.waitForFunction(() => !window.__fitRouletteTest.getWeatherRefreshState().inFlight);
+    await page.clock.setFixedTime(new Date(now.getTime() + 130 * 60000));
+    await page.evaluate(() => window.__fitRouletteTest.ensureAutomaticWeather("visible-resume"));
+    assert.deepEqual(await counts(), before);
+    assert.equal(await saved(), changed);
+    assert.deepEqual(errors, []);
+    console.log("PASS interrupted weather, resume and stale tab", browser.browserType().name());
+  } finally { await context.close(); }
+}
+
 async function check(browser, url, colorScheme, width, size) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme, reducedMotion: "reduce" });
   try {
@@ -233,6 +346,7 @@ async function check(browser, url, colorScheme, width, size) {
       const browser = await engine.launch();
       try {
         await automaticWeather(browser, url);
+        await interruptedWeather(browser, url);
         await check(browser, url, "light", 390, 16);
         await check(browser, url, "dark", 320, 32);
         await check(browser, url, "dark", 1080, 16);

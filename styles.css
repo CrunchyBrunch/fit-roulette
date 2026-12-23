@@ -381,7 +381,7 @@ button.piece-button:active { background: var(--fill); }
 .stage > .menu-pill { position: absolute; z-index: 2; top: 12px; left: 12px; max-width: calc(100% - 84px); }
 .stage:has(.is-back:not([hidden])) > .menu-pill { max-width: calc(100% - 132px); }
 .stage > .menu-pill span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-@container (width < 15rem) {
+@container (width < 11rem) {
   .stage .stage-content:not(.empty-state) { grid-template-columns: minmax(0, 1fr); }
   .stage-figure { height: 200px; }
   .stage > .menu-pill { padding-inline: 10px; }
