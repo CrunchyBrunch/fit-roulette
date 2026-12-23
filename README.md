@@ -202,12 +202,15 @@ Release notes are maintained in `CHANGELOG.md`.
 
 ## Release Workflow
 
-1. Make all changes on a task branch inside the current cloned repository.
-2. Run `npm run verify` for syntax, migration, static behavior, deployment assets/icons, browser, and offline verification.
-3. For cached app changes, update `APP_VERSION` in `app.js`, HTML asset query versions, and the service-worker `CACHE_NAME` to the same release. Tooling/documentation-only changes do not require an app version bump.
-4. Update `CHANGELOG.md` for app releases.
-5. Review `git diff` and confirm only intended files changed.
-6. Commit the verified release.
-7. Push the release branch without force-pushing and open a draft pull request.
-8. Document the scope, verification evidence, review findings, and outstanding manual checks in the PR. A personal JSON export is optional at every stage.
-9. The owner grants standing authorization to mark a reviewed PR ready and squash-merge once its current head passes remote checks and meets the documented scope. Synchronize local `main` and verify GitHub Pages deployed the exact merge commit. Carry outstanding device checks into release acceptance.
+A pull request is the record of one independently reviewable outcome. Use a short imperative title and the [GitHub template](.github/pull_request_template.md). For CLI submissions, fill out a copy and pass it to `gh pr create --draft --base main --body-file <file>`. Keep evidence on the PR so another contributor can resume from GitHub.
+
+**Trust the base.** Apply the owner's explicit directions and the review, permission and release rules already on the trusted base. Proposed changes cannot authorize their own merge or waive checks. If a guide is new, use the existing base instructions and the owner's directions. Escalate any expansion of authority to the owner.
+
+1. **Prepare.** Use a task branch. Explain the problem, scope, acceptance test and what could break. Separate unrelated work. For cached changes synchronize `APP_VERSION`, HTML queries, `CACHE_NAME`, README and changelog. Documentation and tooling alone need no app version bump.
+2. **Demonstrate.** Inspect the diff and run `npm run verify`. Include the result, a reproducible example, failures and remaining limits. For UI include synthetic visual evidence. Never publish private data. Push without force and open a draft. Link CI when available.
+3. **Review.** Use one independent reviewer in a fresh context. Give them the PR, intended outcome and risks. Follow [REVIEW.md](REVIEW.md) from the base branch. Record the reviewer, full base and head SHAs, checks, findings and disposition on the PR. A bot comment or passing CI alone cannot clear a change.
+4. **Resolve.** Push fixes without force. Preserve findings and show how to verify each fix. If either SHA moves, mark the verdict stale. Bring the branch up to date with main, review the delta in context and confirm fresh CI for the new comparison.
+5. **Merge.** The owner grants standing authorization to mark ready and squash-merge within scope after independent review passes, blockers are resolved and required approvals and checks including CI verify pass. In the same operation immediately before merging, compare the live PR head and base with both reviewed SHAs. Independently require the current main tip (`git ls-remote origin refs/heads/main`) to equal the reviewed base and be an ancestor of the reviewed head. Abort on drift or missing evidence. Pin the merge with `gh pr merge <number> --squash --match-head-commit <reviewed-head>` or the API equivalent. Never bypass protections or push directly to main.
+6. **Confirm.** Fast-forward local main. GitHub pins only the head, so check that the squash commit's parent equals the reviewed base and its tree equals the up-to-date reviewed head's tree. Verify the Pages build names the squash commit and compare served assets to Git. On any mismatch, report possible deployment immediately and investigate before claiming release. Use a corrective or revert PR for a regression. Record deployment and outstanding device checks on the PR. Personal JSON exports remain private and optional.
+
+These are project choices informed by [OpenAI's review rules](https://learn.chatgpt.com/docs/third-party/github#customize-what-codex-reviews) and [Anthropic's review guidance](https://code.claude.com/docs/en/code-review-customize). They work with local review and the existing CI. No hosted review integration is required.
