@@ -556,8 +556,15 @@
         cancelled = false;
         activeController = typeof AbortController === "function" ? new AbortController() : null;
         let timeoutId = null;
+        const checkActive = () => {
+          if (cancelled || refreshOptions?.allowed?.() === false) {
+            throw contextError("REQUEST_CANCELLED", "Weather request was cancelled.");
+          }
+        };
         try {
+          checkActive();
           const coordinates = await locate(geolocation, timeoutMs, refreshOptions?.maximumAge, activeController?.signal);
+          checkActive();
           const latitude = roundCoordinate(coordinates.latitude);
           const longitude = roundCoordinate(coordinates.longitude);
           const url = new URL(PROVIDER_URL);
@@ -581,6 +588,7 @@
             throw contextError("PROVIDER_ERROR", `Weather provider returned ${response?.status || "an error"}.`);
           }
           const payload = await response.json();
+          checkActive();
           const record = normalizeProviderResponse(payload, { fetchedAt: now() });
           if (!force) lastAutomaticSuccess = now();
           lastAutomaticFailure = 0;

@@ -4,6 +4,8 @@
 
 Today and Settings share one explicit location opt-in. The saved preference and permission must allow automatic updates. On launch, visible resume, page restoration, reconnect or generation, a reading under 15 minutes old can be reused across reloads. Older readings can refresh even within the current-condition freshness window. Manual mode, Ignore weather, a hidden page and read-only Insights do not start automatic requests. The permission result is checked against the current session before requesting a location. Turning off weather, switching to manual or ignored weather, importing or resetting invalidates pending work.
 
+Leaving the foreground or entering Insights cancels an outstanding request. Returning to Today checks the forecast again. Before locating, contacting the provider and saving, weather also checks that the exact primary bytes still match this tab's last load or successful save. Another tab's edit or an unreadable primary stops the refresh. Reload a stale tab to pick up its changes. This guard covers weather and does not synchronize concurrent closet edits.
+
 The available forecast advances to the remaining hours on resume even when offline. The same forecast can serve many outfits. Older current conditions and the hourly forecast have different expiry windows. There is no new provider, stored field, polling loop or saved place. The [layer plan](PICKER.md#ordered-layers) uses hourly feels-like temperature, wind and precipitation already in the cache. A manual reading alone cannot supply change times.
 
 ## v2.0 Whole-Day Forecast
