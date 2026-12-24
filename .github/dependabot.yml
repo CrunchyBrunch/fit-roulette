@@ -1,0 +1,17 @@
+# Wait a week before proposing a release. Most hijacked packages are pulled
+# within days. The wait does not cover Dependabot security updates, which are a
+# separate repository setting.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

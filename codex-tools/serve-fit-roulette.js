@@ -3,7 +3,7 @@ const http = require("http");
 const path = require("path");
 
 const port = Number(process.argv[2] || 4173);
-const root = path.resolve(__dirname, "..");
+const root = fs.realpathSync.native(path.resolve(__dirname, ".."));
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -13,12 +13,29 @@ const contentTypes = {
 };
 
 http.createServer((request, response) => {
-  const url = new URL(request.url, "http://127.0.0.1");
-  let pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
+    if (pathname.includes("\0")) throw new Error("Null byte");
+  } catch {
+    response.writeHead(400);
+    response.end("Bad request");
+    return;
+  }
   if (pathname === "/") pathname = "/index.html";
 
-  const filePath = path.join(root, pathname);
-  if (!filePath.startsWith(root)) {
+  // Use the real path. Windows also answers to short names such as GIT~1.
+  let filePath;
+  try {
+    filePath = fs.realpathSync.native(path.join(root, pathname));
+  } catch {
+    response.writeHead(404);
+    response.end("Not found");
+    return;
+  }
+  const relative = path.relative(root, filePath);
+  // Stay inside the project, and keep .git and other dotfiles out of reach.
+  if (path.isAbsolute(relative) || relative.split(path.sep).some((part) => part.startsWith("."))) {
     response.writeHead(403);
     response.end("Forbidden");
     return;
@@ -37,6 +54,6 @@ http.createServer((request, response) => {
     });
     response.end(buffer);
   });
-}).listen(port, "127.0.0.1", () => {
-  console.log(`Fit Roulette server listening on http://127.0.0.1:${port}`);
+}).listen(port, "127.0.0.1", function () {
+  console.log(`Fit Roulette server listening on http://127.0.0.1:${this.address().port}`);
 });

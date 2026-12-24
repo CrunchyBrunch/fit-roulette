@@ -1,5 +1,5 @@
-const CACHE_NAME = "fit-roulette-v2.3.0";
-const ASSET_VERSION = "2.3.0";
+const CACHE_NAME = "fit-roulette-v2.3.1";
+const ASSET_VERSION = "2.3.1";
 const APP_ASSETS = [
   "./",
   "./index.html",
@@ -22,6 +22,10 @@ const APP_ASSETS = [
   "./icons/icon-512.png",
   "./icons/favicon-32.png"
 ];
+
+// Only the app page may become the page that opens offline. Other files and
+// error pages live under the same scope.
+const SHELL_PATHS = ["./", "./index.html"].map((page) => new URL(page, self.location.href).pathname);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -67,8 +71,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+          if (response.ok && SHELL_PATHS.includes(url.pathname)) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+          }
           return response;
         })
         .catch(() => caches.match("./index.html"))
