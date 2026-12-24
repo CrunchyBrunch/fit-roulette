@@ -10,6 +10,6 @@
     "verify:install": "playwright install --with-deps chromium webkit"
   },
   "devDependencies": {
-    "playwright": "1.63.0"
+    "playwright": "1.66.0"
   }
 }
