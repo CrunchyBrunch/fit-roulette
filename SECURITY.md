@@ -11,7 +11,7 @@ Use **Security → Report a vulnerability** on the [GitHub repository](https://g
 | Asset | Main threat | Control | Check |
 | --- | --- | --- | --- |
 | Closet, history and recovery originals | A shared backup file that carries code | All closet text is escaped before display. Imports are validated before anything is replaced. | A hostile backup is imported and every screen is opened, with the policy turned off |
-| The same data | Code that gets into the page anyway | A Content Security Policy blocks inline scripts and other origins. The page can connect only to this site and Open-Meteo. | Scripts, uploads and image beacons are attempted and must fail |
+| The same data | Code that gets into the page anyway | A Content Security Policy blocks inline scripts and other origins. Background requests can go only to this site and Open-Meteo. | Scripts, uploads and image beacons are attempted and must fail |
 | Location | Leaks through storage, caches or links | Opt-in, rounded to two decimals, sent only to Open-Meteo without a referrer, never stored | Context Engine checks |
 | The offline app | Another page taking its place in the cache | Only a good response for the app page is kept | Other pages are visited, then the app is opened offline |
 | The release | A hijacked package or GitHub Action | The app ships no packages. Tooling is locked by hash, install scripts are off, actions are pinned to commits, CI is read-only and has no secrets. | Workflow and lockfile checks |
@@ -23,6 +23,7 @@ Run the checks with `node codex-tools/verify-fit-roulette-v2.3.1-security.js`. T
 
 - **Shared address.** Browsers separate storage by host, not by folder. Every GitHub Pages site under `crunchybrunch.github.io` can read this app's storage. A script flaw in any of those sites could reach the closet, and the policy here cannot stop it. A dedicated domain would fix this. It would also start with empty storage, so export a backup first.
 - **No response headers.** GitHub Pages does not let a site set them, so the policy is a `<meta>` tag. It cannot stop other sites from framing the app. Current browsers give a framed app separate storage, which limits what a frame could reach.
+- **Navigation is not restricted.** The policy makes it hard for code to get in. Code that runs anyway could still send data by opening another address, which no policy can block here.
 - **Inline styles are allowed.** The app draws garment colors with them. Images and connections are still restricted.
 - **Backups are plain text.** Anyone who has the JSON file can read it.
 - **The device.** Someone with your unlocked phone, or a browser extension you gave access to, can read the closet.

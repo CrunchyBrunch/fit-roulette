@@ -2,7 +2,7 @@
 
 ## Fit Roulette v2.3.1 &mdash; Security Hardening
 
-- A Content Security Policy limits the page to its own scripts. It can connect only to this site and Open-Meteo, so injected code would have no approved place to send your closet.
+- A Content Security Policy limits the page to its own scripts. It blocks injected inline scripts, and background requests can go only to this site and Open-Meteo.
 - Opening another file or a missing page on the site no longer replaces the app you see offline.
 - The local preview server stays inside the project folder and survives a malformed address.
 - New checks import a hostile backup, try to break the policy and reopen the app offline. See [SECURITY.md](SECURITY.md) for controls and known limits.

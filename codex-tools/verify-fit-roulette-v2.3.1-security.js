@@ -226,11 +226,11 @@ async function previewServer() {
       }).on("error", reject);
     });
     assert.deepEqual(await get("/"), [200, "shell"]);
-    for (const target of ["/%2e%2e%2fapp-private/x.txt", "/%2e%2e%5capp-private%5cx.txt", "/.git/config", "/%2egit/config"]) {
+    for (const target of ["/%2e%2e%2fapp-private/x.txt", "/%2e%2e%5capp-private%5cx.txt", "/.git/config", "/%2egit/config", "/GIT~1/config"]) {
       const [status, body] = await get(target);
       assert(status >= 400 && !body.includes("private"), `${target} was served.`);
     }
-    assert.equal((await get("/%"))[0], 400);
+    for (const target of ["/%", "/%00", "/index.html%00.png"]) assert.equal((await get(target))[0], 400, target);
     assert.deepEqual(await get("/"), [200, "shell"], "A malformed address must not stop the server.");
   } finally {
     if (child && child.exitCode === null) { child.kill(); await new Promise((resolve) => child.once("exit", resolve)); }
