@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-06t1zcXHEfN/bXVEbX6rizZEmqymYKaqTf6gM67M9GY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
@@ -12,7 +13,7 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-    <link rel="stylesheet" href="./styles.css?v=2.3.0">
+    <link rel="stylesheet" href="./styles.css?v=2.3.1">
   </head>
   <body>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAction" type="button" hidden></button></div>
@@ -860,19 +861,19 @@
     <script>
       // Register before application initialization so an older cached bundle can upgrade safely.
       if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-        navigator.serviceWorker.register("./sw.js?v=2.3.0", { updateViaCache: "none" }).catch(() => {});
+        navigator.serviceWorker.register("./sw.js?v=2.3.1", { updateViaCache: "none" }).catch(() => {});
       }
     </script>
-    <script src="./garments.js?v=2.3.0" defer></script>
-    <script src="./context-engine.js?v=2.3.0" defer></script>
-    <script src="./smart-closet.js?v=2.3.0" defer></script>
-    <script src="./insights.js?v=2.3.0" defer></script>
-    <script src="./manual-slots.js?v=2.3.0" defer></script>
-    <script src="./replay.js?v=2.3.0" defer></script>
-    <script src="./history.js?v=2.3.0" defer></script>
-    <script src="./stylist.js?v=2.3.0" defer></script>
-    <script src="./signals.js?v=2.3.0" defer></script>
-    <script src="./art.js?v=2.3.0" defer></script>
-    <script src="./app.js?v=2.3.0" defer></script>
+    <script src="./garments.js?v=2.3.1" defer></script>
+    <script src="./context-engine.js?v=2.3.1" defer></script>
+    <script src="./smart-closet.js?v=2.3.1" defer></script>
+    <script src="./insights.js?v=2.3.1" defer></script>
+    <script src="./manual-slots.js?v=2.3.1" defer></script>
+    <script src="./replay.js?v=2.3.1" defer></script>
+    <script src="./history.js?v=2.3.1" defer></script>
+    <script src="./stylist.js?v=2.3.1" defer></script>
+    <script src="./signals.js?v=2.3.1" defer></script>
+    <script src="./art.js?v=2.3.1" defer></script>
+    <script src="./app.js?v=2.3.1" defer></script>
   </body>
 </html>

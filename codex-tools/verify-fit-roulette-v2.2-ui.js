@@ -216,8 +216,8 @@ async function upgrade(browser, server, version, revision) {
     old = false;
     await page.reload();
     await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated" &&
-      navigator.serviceWorker.controller.scriptURL.endsWith("sw.js?v=2.3.0"));
-    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.3.0"]);
+      navigator.serviceWorker.controller.scriptURL.endsWith("sw.js?v=2.3.1"));
+    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.3.1"]);
     await context.setOffline(true);
     await page.close();
     const offline = await context.newPage();
@@ -248,6 +248,7 @@ async function upgrade(browser, server, version, revision) {
         if (type === chromium) {
           await upgrade(browser, server, "2.1.0", "963e0d0e1972b1ba4c1474c77ec54f1b2208a915");
           await upgrade(browser, server, "2.2.0", "467c1f50fb18a46f376b6444a6d9d3147a144da2");
+          await upgrade(browser, server, "2.3.0", "72b24542f54350ee001ddeaf6fa28ce0f099cb83");
         }
       } finally { await browser.close(); }
     }

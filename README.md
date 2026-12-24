@@ -2,7 +2,7 @@
 
 Fit Roulette is a free, static, local-first outfit picker PWA. It uses vanilla HTML, CSS, and JavaScript, stores closet data in `localStorage`, and works without a backend, account, paid API, or database server.
 
-Current release: **2.3.0 - Layer Plan**
+Current release: **2.3.1 - Security Hardening**
 
 Open **Today → Add weather → Use Current Location** once and allow location. With permission, Today checks the weather when you open the app and reuses it as you try outfits. If you already have automatic weather on, there is nothing to set up.
 
@@ -27,7 +27,7 @@ You can open `index.html` directly for a quick look, but PWA features such as th
 From this folder:
 
 ```powershell
-python -m http.server 4173
+python -m http.server 4173 --bind 127.0.0.1
 ```
 
 Then open:
@@ -36,7 +36,7 @@ Then open:
 http://127.0.0.1:4173/
 ```
 
-If Python is not available, any static file server works.
+`--bind` keeps the server private to this computer. Without it, Python shares the folder with your network. If Python is not available, run `node codex-tools/serve-fit-roulette.js`.
 
 ## Deploy To GitHub Pages
 
@@ -82,7 +82,7 @@ The app uses relative paths (`./index.html`, `icons/...`, `app.js`, `styles.css`
 ## Update The App
 
 1. Edit the static files.
-2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.3.0`.
+2. If you change cached files, update `APP_VERSION` in `app.js` and keep `CACHE_NAME` in `sw.js` synchronized, for example `fit-roulette-v2.3.1`. If you change the inline script in `index.html`, including its version, update its hash in the Content-Security-Policy line. The security check prints the hash it expects.
 3. Commit and push.
 4. Open the deployed app once while online so the service worker can cache the new version.
 
@@ -163,7 +163,7 @@ When a confirmed schema 1-4 backup is imported, the schema-5 app stores the exac
 
 1. Deploy the app to an HTTPS URL, such as GitHub Pages.
 2. Open the deployed URL in Safari on iPhone.
-3. Open Settings and confirm the app displays version `2.3.0`.
+3. Open Settings and confirm the app displays version `2.3.1`.
 4. If an older Fit Roulette icon is already installed, remove that Home Screen copy before reinstalling; iOS may retain its old icon.
 5. Return to Safari, tap the Share button, then tap `Add to Home Screen`.
 6. Confirm the name `Fit Roulette` and add it.
@@ -178,7 +178,7 @@ Launch the new Home Screen icon once while online. It should open as a standalon
 - `sw.js` caches the static app shell and serves `index.html` for navigation while offline.
 - Closet and normalized context data stay local to the browser through `localStorage`; opt-in coordinates are sent directly to Open-Meteo and are never stored by Fit Roulette.
 
-The v2.3.0 release uses service-worker cache `fit-roulette-v2.3.0`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
+The v2.3.1 release uses service-worker cache `fit-roulette-v2.3.1`, synchronized with the visible app version. The cache includes the complete application shell. The service worker ignores cross-origin traffic and any URL containing latitude or longitude parameters.
 
 ## Verify
 
@@ -207,7 +207,7 @@ Before release acceptance, check **physical iPhone Safari and the installed-home
 
 The historical migration and static entry points route to the current checks by default. Set `FIT_ROULETTE_RUN_V133_HARNESS=1` only when intentionally examining the preserved v1.3.3 harness code. The picker is documented in `PICKER.md`; context architecture is documented in `CONTEXT_ENGINE.md`; Insights contracts and limitations are documented in `INSIGHTS.md`.
 
-Release notes are maintained in `CHANGELOG.md`.
+Release notes are maintained in `CHANGELOG.md`. Security controls, known limits and how to report a problem are in [SECURITY.md](SECURITY.md).
 
 ## Release Workflow
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Fit Roulette v2.3.1 &mdash; Security Hardening
+
+- A Content Security Policy limits the page to its own scripts. It can connect only to this site and Open-Meteo, so injected code would have no approved place to send your closet.
+- Opening another file or a missing page on the site no longer replaces the app you see offline.
+- The local preview server stays inside the project folder and survives a malformed address.
+- New checks import a hostile backup, try to break the policy and reopen the app offline. See [SECURITY.md](SECURITY.md) for controls and known limits.
+- Schema 5, backups, weather permission, the picker and saved data are unchanged. Physical iPhone and installed app checks remain open.
+
 ## Fit Roulette v2.3.0 &mdash; Layer Plan
 
 - Set up local weather once from Today or Settings. On open or resume, Today advances the saved forecast and automatically refreshes readings at least 15 minutes old when permission and connectivity allow. Manual and ignored weather take priority.

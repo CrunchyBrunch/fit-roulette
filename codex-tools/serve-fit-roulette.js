@@ -13,12 +13,20 @@ const contentTypes = {
 };
 
 http.createServer((request, response) => {
-  const url = new URL(request.url, "http://127.0.0.1");
-  let pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
+  } catch {
+    response.writeHead(400);
+    response.end("Bad request");
+    return;
+  }
   if (pathname === "/") pathname = "/index.html";
 
   const filePath = path.join(root, pathname);
-  if (!filePath.startsWith(root)) {
+  const relative = path.relative(root, filePath);
+  // Stay inside the project, and keep .git and other dotfiles out of reach.
+  if (path.isAbsolute(relative) || relative.split(path.sep).some((part) => part.startsWith("."))) {
     response.writeHead(403);
     response.end("Forbidden");
     return;
@@ -37,6 +45,6 @@ http.createServer((request, response) => {
     });
     response.end(buffer);
   });
-}).listen(port, "127.0.0.1", () => {
-  console.log(`Fit Roulette server listening on http://127.0.0.1:${port}`);
+}).listen(port, "127.0.0.1", function () {
+  console.log(`Fit Roulette server listening on http://127.0.0.1:${this.address().port}`);
 });
