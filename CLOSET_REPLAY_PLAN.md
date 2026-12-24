@@ -1,6 +1,6 @@
 # v2.1 Closet Replay implementation plan
 
-Target: codex/closet-replay at dfbefb31d23032324d47a085d121eb550b33e936.
+Target: codex/closet-replay at 8876186a21c58f6db11467302dc6c6bf4ce57340.
 
 1. Add pure, snapshot-first Replay analysis and deterministic fixture tests. Score distinct top/bottom/shoe trios with a logged one-piece alternative; require three trios across three local days. Exclude ambiguous, partial, invalid and future records. Inventory and existing filters cannot affect the score.
 2. Put an interactive before/after replay, transparent Closet Score, descriptive Closet Personality and last-seven-local-days summary ahead of existing analytical tools. Preserve deeper tools and their contracts.

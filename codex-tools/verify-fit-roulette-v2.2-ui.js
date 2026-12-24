@@ -246,8 +246,8 @@ async function upgrade(browser, server, version, revision) {
         await check(browser, url, 320, "dark");
         await check(browser, url, 1080, "light");
         if (type === chromium) {
-          await upgrade(browser, server, "2.1.0", "b24e7a36307365d3e2d345e08660dc88d3ee9a20");
-          await upgrade(browser, server, "2.2.0", "d4cd23fc7ec5316959164f7ba5bf6b8b429e3547");
+          await upgrade(browser, server, "2.1.0", "963e0d0e1972b1ba4c1474c77ec54f1b2208a915");
+          await upgrade(browser, server, "2.2.0", "467c1f50fb18a46f376b6444a6d9d3147a144da2");
         }
       } finally { await browser.close(); }
     }

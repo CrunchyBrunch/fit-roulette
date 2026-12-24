@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const root = path.resolve(__dirname, "..");
-const baseline = "9664351a12db301c27e59ba689acc87a658ac97e"; // v1.6.4, the last release before v2.0's parent.
+const baseline = "d17c9947e0ddf5bf4f1593d56fc810fb19541710"; // v1.6.4, the last release before v2.0's parent.
 const read = (name) => fs.readFileSync(path.join(root, name), "utf8").replace(/\r\n/g, "\n");
 const original = (name) => execFileSync("git", ["show", `${baseline}:${name}`], { cwd: root, encoding: "utf8", maxBuffer: 1e8 }).replace(/\r\n/g, "\n");
 
