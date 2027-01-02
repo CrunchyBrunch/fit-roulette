@@ -301,6 +301,13 @@
     return a.id !== b.id && (context.relations.get(pairKey(a.id, b.id)) === "never" || Boolean(context.legacyBlocked?.(a, b)));
   }
 
+  // True when these bottoms need a belt and every one they can take avoids rain.
+  function wetBeltOnly(bottom, usable, rule, context) {
+    if (bottom?.beltMode !== "required") return false;
+    const belts = usable.filter((item) => item.category === "belt" && !neverPair(bottom, item, context));
+    return belts.length > 0 && belts.every((belt) => unfit(belt, rule));
+  }
+
   function fillsSlot(item, kind) {
     const role = Garments.roles(item);
     if (kind === "top") return role.base;
@@ -328,10 +335,9 @@
     const notices = [];
     // A bottom that needs a belt is out when no belt can go with it. Shoes that
     // need socks drop back when there are none, so bare options come first.
-    const wearableWith = (category, item, anyWeather = false) => usable.some((other) => other.category === category && (anyWeather || !unfit(other, rule)) && !neverPair(item, other, context));
-    const needsBelt = (item) => item.category === "bottom" && item.beltMode === "required";
-    const beltless = (item) => needsBelt(item) && !wearableWith("belt", item, true);
-    const wetBelt = (item) => needsBelt(item) && !wearableWith("belt", item);
+    const wearableWith = (category, item) => usable.some((other) => other.category === category && !unfit(other, rule) && !neverPair(item, other, context));
+    const wetBelt = (item) => wetBeltOnly(item, usable, rule, context);
+    const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item) && !wetBelt(item);
     const sockless = (item) => item.category === "shoes" && item.subtype !== "sandals" && !wearableWith("socks", item);
     const choices = (kind, required) => {
       if (locked && !lockedUpper && fillsSlot(locked, kind)) {
@@ -529,8 +535,7 @@
       take(locked, "beltId");
     } else if (bottom.beltMode !== "none") {
       // Bottoms that need a belt get a no-rain one only when that is all there is.
-      const wet = bottom.beltMode === "required" && !usable.some((item) => item.category === "belt" && !unfit(item, rule) && !neverPair(bottom, item, context));
-      const belt = best("belt", (item) => beltMatch(item, shoes), undefined, wet);
+      const belt = best("belt", (item) => beltMatch(item, shoes), undefined, wetBeltOnly(bottom, usable, rule, context));
       if (belt && (bottom.beltMode === "required" || (occasion.belt && belt.score > 0))) take(belt.item, "beltId");
       else if (bottom.beltMode === "required") return null;
     }
@@ -654,7 +659,10 @@
       if (neverPair(items[i], items[j], context) || Garments.cannotStack(items[i], items[j])) return null;
     }
     const replacement = items.find((item) => item.id === replacementId);
-    if (replacement && unfit(replacement, rule)) return null;
+    if (replacement && unfit(replacement, rule)) {
+      const usable = (request.wardrobe || []).filter((item) => item.status === "available" && item.occasions.includes(request.occasion));
+      if (replacement.category !== "belt" || !wetBeltOnly(slots.bottom, usable, rule, context)) return null;
+    }
     const belt = items.find((item) => item.category === "belt");
     const socks = items.find((item) => item.category === "socks");
     if (belt && slots.bottom?.beltMode === "none") return null;

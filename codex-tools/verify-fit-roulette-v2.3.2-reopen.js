@@ -19,6 +19,8 @@ function seenSurvivesSaving() {
   const seen = [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]];
   const today = { date: "2026-12-20", occasion: "casual", status: "ready", items: ["g", "h", "i"], seen };
   assert.deepEqual(Signals.normalize({ today }).today.seen, seen, "Outfits shown today must survive a reload whole.");
+  const long = Array.from({ length: 200 }, (_, index) => [`top-${index}`, "bottom", "shoes"]);
+  assert.deepEqual(Signals.normalize({ today: { ...today, seen: long } }).today.seen, long, "A long morning of choosing is remembered too.");
 }
 
 function beltsInTheRain() {
@@ -34,6 +36,8 @@ function beltsInTheRain() {
   assert(stuck.notices.some((notice) => notice.slot === "belt" && notice.code === "rain"), "The picker says the belt is not a rain belt.");
   assert(!pick(noRain, false).notices.length, "A dry day has nothing to explain.");
 
+  const swaps = (wardrobe, outfit) => Stylist.alternatives({ wardrobe, history: [], pairRelationships: [], bannedCombos: [], occasion: "work", day: day(true), now: 0 }, outfit, outfit.beltId);
+  assert(swaps(noRain, stuck.outfits[0]).length, "One no-rain belt can be swapped for another.");
   const [kept] = noRain.filter((item) => item.category === "bottom" && item.occasions.includes("work"));
   const around = Stylist.pick({ wardrobe: noRain, history: [], pairRelationships: [], bannedCombos: [], occasion: "work", day: day(true), lockedId: kept.id, now: 0 });
   assert(around.outfits.every((outfit) => outfit.items.includes(kept) && beltOf(outfit)) && around.notices.some((notice) => notice.slot === "belt"), "Keeping those bottoms works the same way.");
@@ -42,6 +46,7 @@ function beltsInTheRain() {
   const [spare] = noRain.filter((item) => item.category === "belt" && item.occasions.includes("work"));
   const oneDry = pick(noRain.map((item) => (item === spare ? { ...item, rainPolicy: "okay" } : item)), true);
   assert(oneDry.outfits.length && oneDry.outfits.every((outfit) => beltOf(outfit).id === spare.id), "A belt marked no-rain stays home while another works.");
+  assert.equal(swaps(noRain.map((item) => (item === spare ? { ...item, rainPolicy: "okay" } : item)), oneDry.outfits[0]).length, 0, "It is not offered as a swap either.");
   assert(!oneDry.notices.some((notice) => notice.slot === "belt"));
 
   // Bottoms that need no belt come before a wet belt.
@@ -100,6 +105,12 @@ async function another(page) {
 // Each way the in-memory list of shown outfits used to be lost.
 const RETURNS = {
   "a reopen": (page) => page.reload(),
+  // A swap is not a suggestion, so only the outfit on screen records it.
+  "a swap and a reopen": async (page) => {
+    await page.locator(".piece-button").first().click();
+    await page.locator(".swap-choice").first().click();
+    await page.reload();
+  },
   "the next hour": (page) => page.clock.setFixedTime(morning(9)),
   "an undone log": async (page) => {
     await page.locator("#logBtn").click();

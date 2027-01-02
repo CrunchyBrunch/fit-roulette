@@ -14,6 +14,7 @@
   const UNREADABLE_KEY = "fitRoulette.signals.v1.unreadable";
   const VERSION = 1;
   const MAX_EVENTS = 2500;
+  const MAX_SEEN = 240; // As many as the picker keeps.
   const TYPES = ["shown", "wear", "undo", "reject", "another", "swap", "remove", "wash", "clean", "log", "backup"];
   const REASONS = ["too_warm", "too_cold", "too_dressy", "too_casual", "wash", "dislike"];
   const DAY_MS = 86400000;
@@ -69,7 +70,7 @@
         date: today.date, occasion: text(today.occasion, 20), status: today.status === "worn" ? "worn" : "ready", logId: text(today.logId, 120),
         touched: today.touched === true, lockedId: text(today.lockedId, 120),
         warmthShift: number(today.warmthShift, -1, 1) || 0, formalityShift: number(today.formalityShift, -3, 3) || 0,
-        items: ids(today.items), seen: (Array.isArray(today.seen) ? today.seen : []).map((entry) => ids(entry)).filter((entry) => entry.length).slice(-40)
+        items: ids(today.items), seen: (Array.isArray(today.seen) ? today.seen : []).map((entry) => ids(entry)).filter((entry) => entry.length).slice(-MAX_SEEN)
       };
     }
     const taste = raw.taste;
