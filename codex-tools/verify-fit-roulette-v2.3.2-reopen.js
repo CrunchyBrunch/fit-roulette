@@ -221,11 +221,27 @@ async function everyWetPieceNamed(browser, url) {
       if (item.category === "bottom") item.beltMode = "required";
       if (["top", "bottom", "shoes", "belt"].includes(item.category)) item.rainPolicy = "avoid";
     });
+    const top = state.wardrobe.find((item) => item.category === "top" && item.occasions.includes("work"));
+    state.wardrobe.push({ ...top, id: "kept-sweater", name: "Kept sweater", subtype: "sweater", layerRoles: ["mid"] });
   } });
-  const names = await page.evaluate(() => window.__fitRouletteTest.getCurrentOutfit().items.filter((item) => item.rainPolicy === "avoid").map((item) => item.name));
-  assert.equal(names.length, 4);
-  const why = await page.locator("#outfitWhy").innerText();
-  names.forEach((name) => assert(why.includes(name), `${name} is missing from: ${why}`));
+  const named = async (count) => {
+    const names = await page.evaluate(() => window.__fitRouletteTest.getCurrentOutfit().items.filter((item) => item.rainPolicy === "avoid").map((item) => item.name));
+    assert.equal(names.length, count);
+    const why = await page.locator("#outfitWhy").innerText();
+    names.forEach((name) => assert.equal(why.split(name).length, 2, `${name} should be named once in: ${why}`));
+    return names;
+  };
+  await named(4);
+  // A kept sweater is a top as well, and is not the same top.
+  await page.evaluate(() => {
+    const choose = (id, value) => { const select = document.querySelector(id); select.value = value; select.dispatchEvent(new Event("change")); };
+    const groups = [...document.querySelector("#buildAroundCategorySelect").options].map((option) => option.value);
+    for (const group of groups) {
+      choose("#buildAroundCategorySelect", group);
+      if (document.querySelector('#buildAroundSelect option[value="kept-sweater"]')) return choose("#buildAroundSelect", "kept-sweater");
+    }
+  });
+  assert((await named(5)).includes("Kept sweater"));
   assert.deepEqual(page.issues, []);
   await page.context().close();
 }

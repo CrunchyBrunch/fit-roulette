@@ -1229,7 +1229,7 @@
     const notices = outfit.notices || [];
     const wet = notices.filter((notice) => notice.code === "rain");
     // Several pieces share one line, so the two-line limit never hides one.
-    if (wet.length > 1) lines.push(`Rain likely${rainFrom}, and these are marked no-rain: ${wet.map((notice) => notice.chosen || outfit.items.find((item) => item.category === notice.slot)?.name).filter(Boolean).join(", ")}.`);
+    if (wet.length > 1) lines.push(`Rain likely${rainFrom}, and these are marked no-rain: ${wet.map((notice) => notice.name).join(", ")}.`);
     notices.forEach((notice) => {
       if (notice.code === "rain" && wet.length > 1) return;
       if (notice.chosen) {
@@ -3799,7 +3799,7 @@
     const wrong = items.map((item) => ({ item, code: Stylist.unfit(item, rule) })).filter((entry) => entry.code);
     if (!wrong.length) return [];
     const forced = Stylist.pick({ ...request, lockedId: "" }).notices.map((notice) => notice.slot);
-    return wrong.map(({ item, code }) => ({ code, slot: item.category, ...(forced.includes(item.category) ? {} : { chosen: item.name }) }));
+    return wrong.map(({ item, code }) => ({ code, slot: item.category, name: item.name, ...(forced.includes(item.category) ? {} : { chosen: item.name }) }));
   }
 
   // New weather can make the waiting outfit wrong. Replace it only if you have
