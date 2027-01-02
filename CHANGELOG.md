@@ -1,5 +1,12 @@
 # Changelog
 
+## Fit Roulette v2.3.2 &mdash; Reliable Reopen
+
+- Asking for another outfit gives you another outfit. After a reopen, a new hour, new weather or an undone log, the app used to bring back the one on screen and then the ones you had passed.
+- A slow or failing connection no longer keeps the app from opening. After 2.5 seconds the installed version opens instead. A release that only half arrives can no longer break the offline app.
+- On a wet day, bottoms that need a belt are no longer ruled out because every belt is marked no-rain. The app uses the belt and says so.
+- Schema 5, backups, weather permission, scoring and saved data are unchanged. Physical iPhone and installed app checks remain open.
+
 ## Fit Roulette v2.3.1 &mdash; Security Hardening
 
 - A Content Security Policy limits the page to its own scripts. It blocks injected inline scripts, and background requests can go only to this site and Open-Meteo.

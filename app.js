@@ -2,7 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "fitRoulette.v1";
-  const APP_VERSION = "2.3.1";
+  const APP_VERSION = "2.3.2";
   const ContextEngine = window.FitRouletteContextEngine;
   if (!ContextEngine) throw new Error("Context Engine module failed to load.");
   const SmartCloset = window.FitRouletteSmartCloset;
@@ -1226,13 +1226,18 @@
     const label = OCCASIONS[outfit.occasion]?.label || "";
     if (outfit.changeNote) lines.push(outfit.changeNote);
     const rainFrom = day && day.wetFromHour !== null && day.wetFromHour > new Date(weatherNow()).getHours() + 1 ? ` from ${hourLabel(day.wetFromHour)}` : "";
-    (outfit.notices || []).forEach((notice) => {
+    const notices = outfit.notices || [];
+    const wet = notices.filter((notice) => notice.code === "rain");
+    // Several pieces share one line, so the two-line limit never hides one.
+    if (wet.length > 1) lines.push(`Rain likely${rainFrom}, and these are marked no-rain: ${wet.map((notice) => notice.name).join(", ")}.`);
+    notices.forEach((notice) => {
+      if (notice.code === "rain" && wet.length > 1) return;
       if (notice.chosen) {
         lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, and ${notice.chosen} is marked no-rain.` : `It's cold for ${notice.chosen}.`);
         return;
       }
-      const slot = { shoes: "pair", bottom: "pair of bottoms", top: "top" }[notice.slot];
-      lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} for ${label} is marked no-rain.` : `Every ${slot} for ${label} is a warm-weather one.`);
+      const slot = { shoes: `pair for ${label}`, bottom: `pair of bottoms for ${label}`, top: `top for ${label}`, belt: "belt that goes with these bottoms" }[notice.slot];
+      lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} is marked no-rain.` : `Every ${slot} is a warm-weather one.`);
     });
     if (day && !lines.length) {
       const outer = named(outfit.shellId) || named(outfit.midId);
@@ -3633,7 +3638,6 @@
     closeSwapDialog({ restoreFocus: false });
     showOutfit(next, { direction: "swap", previous, record: false });
     rerollSession.seen.add(next.signature);
-    rerollSession.seenOutfits.push(next);
     trail = trail.slice(0, trailAt);
     trail.push(next);
     trailAt = trail.length - 1;
@@ -3776,9 +3780,12 @@
       restored.notices = noticesFor(request, saved);
       if (today.lockedId) renderBuildAroundOptions({ selectedItemId: today.lockedId });
       showOutfit(dressUp(restored, today.occasion, today.lockedId), { silent: true });
+      // It may have turned wet or cold while the app was closed.
+      if (!today.touched && restored.notices.some((notice) => notice.chosen)) refreshReadyOutfit("");
       return;
     }
-    performGenerationAndRender({ mode: "generate", silent: true });
+    // A piece is gone. What you already passed today still counts.
+    performGenerationAndRender({ mode: "generate", silent: true, keepShifts: true, again: true });
     if (currentOutfit?.code !== "missing") return;
     // Nothing to wear for the usual occasion. Open on one that works.
     const ready = OCCASION_ORDER.find((id) => Stylist.pick(stylistRequest(id)).outfits.length);
@@ -3795,12 +3802,12 @@
     const wrong = items.map((item) => ({ item, code: Stylist.unfit(item, rule) })).filter((entry) => entry.code);
     if (!wrong.length) return [];
     const forced = Stylist.pick({ ...request, lockedId: "" }).notices.map((notice) => notice.slot);
-    return wrong.map(({ item, code }) => ({ code, slot: item.category, ...(forced.includes(item.category) ? {} : { chosen: item.name }) }));
+    return wrong.map(({ item, code }) => ({ code, slot: item.category, name: item.name, ...(forced.includes(item.category) ? {} : { chosen: item.name }) }));
   }
 
   // New weather can make the waiting outfit wrong. Replace it only if you have
   // not touched it, and only when the new one is clearly better.
-  function refreshReadyOutfit() {
+  function refreshReadyOutfit(note = "Updated for the latest forecast.") {
     const today = todayState();
     if (resultState !== "outfit" || !currentOutfit || currentOutfit.error) { renderResult(); return; }
     const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId || "");
@@ -3818,7 +3825,7 @@
     const unfit = currentOutfit.items.some((item) => Stylist.unfit(item, Stylist.rules(request.day, request.occasion)) && !excused.has(item.category));
     if (best && (!now || unfit || best.score - now.score > 10)) {
       rerollSession = createRerollSession();
-      showOutfit(dressUp({ ...best, notices }, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note: "Updated for the latest forecast." });
+      showOutfit(dressUp({ ...best, notices: noticesFor(request, best.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note });
     } else if (now) {
       currentOutfit = dressUp({ ...now, notices: noticesFor(request, now.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || "");
       renderResult();
@@ -3902,7 +3909,7 @@
       Signals.record(signals, { type: "another", ...signalFor(previous) });
       today.touched = true;
     }
-    const outfit = pickOutfit(occasionId, buildAroundId, { limits: options.limits });
+    const outfit = pickOutfit(occasionId, buildAroundId, { limits: options.limits, again: options.again || mode === "reroll" });
     if (outfit.error && previous && options.limits) return { ...outfit, kept: true };
     showOutfit(outfit, { silent: options.silent, direction: mode === "reroll" ? "next" : "", previous });
     return currentOutfit;
@@ -3919,8 +3926,10 @@
       const ids = outfit.items.map((item) => item.id);
       const repeat = today.items.join("|") === ids.join("|");
       Object.assign(today, { occasion: outfit.occasion, lockedId: outfit.buildAroundId || "", items: ids, status: "ready", logId: "" });
+      if (!repeat) today.seen.push(ids);
+      // After a swap or going back, the last one seen is the one on screen.
+      if (rerollSession.seenOutfits.at(-1)?.coreSignature !== outfit.coreSignature) rerollSession.seenOutfits.push(outfit);
       if (!repeat && record) {
-        today.seen.push(ids);
         Signals.record(signals, { type: "shown", place: today.seen.length, ...signalFor(outfit) });
         trail = trail.slice(0, trailAt + 1);
         trail.push(outfit);
@@ -3956,9 +3965,10 @@
 
     const contextKey = generationContextKey(occasionId, buildAroundId);
     if (rerollSession.contextKey !== contextKey) {
-      const { seen, seenOutfits, keep } = rerollSession;
+      const { seen, seenOutfits } = rerollSession;
       rerollSession = createRerollSession(contextKey);
-      if (keep) Object.assign(rerollSession, { seen, seenOutfits });
+      // New weather, a new hour or a reopen must not bring back what you passed.
+      if (options.again) Object.assign(rerollSession, { seen, seenOutfits: shownToday(seenOutfits) });
     }
     if (!rerollSession.result || options.limits) {
       rerollSession.result = Stylist.pick({ ...stylistRequest(occasionId, buildAroundId), limits: options.limits });
@@ -3986,6 +3996,19 @@
     return dressUp({ ...choice, items: [...choice.items], notices: noticesFor(stylistRequest(occasionId, buildAroundId), choice.items) }, occasionId, buildAroundId);
   }
 
+  // What today has shown, from the saved record and this session. Each outfit
+  // counts once, in the order last seen, with the one on screen last.
+  function shownToday(session) {
+    const shown = new Map();
+    const current = currentOutfit?.items ? [currentOutfit] : [];
+    [...todayState().seen.map((ids) => ({ items: ids.map(findItem).filter(Boolean) })), ...session, ...current].forEach(({ items }) => {
+      const coreSignature = Stylist.signatureOf(items.filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category)));
+      shown.delete(coreSignature);
+      shown.set(coreSignature, { items, coreSignature });
+    });
+    return [...shown.values()];
+  }
+
   function noOutfitMessage(result, occasionId) {
     const label = OCCASIONS[occasionId].label;
     if (result.error === "missing") {
@@ -3998,7 +4021,7 @@
   }
 
   function createRerollSession(contextKey = "") {
-    return { contextKey, result: null, limited: false, seen: new Set(), seenOutfits: [], poolSize: 0, repeatsEnabled: false, message: "", maxLayers: null, keep: false };
+    return { contextKey, result: null, limited: false, seen: new Set(), seenOutfits: [], poolSize: 0, repeatsEnabled: false, message: "", maxLayers: null };
   }
 
   function generationContextKey(occasionId = $("#occasionSelect").value, buildAroundId = $("#buildAroundSelect").value) {
@@ -4036,10 +4059,10 @@
     if (reason === "too_casual") { today.formalityShift = clampShift(today.formalityShift + 0.5, 1.5); limits.minFormality = outfit.formality + 0.2; }
     today.touched = true;
     Signals.record(signals, { type: "reject", reason, ...signalFor(outfit) });
-    rerollSession.keep = true;
+    // Pick again, so a disliked outfit is gone from the list and not just passed.
+    if (reason === "dislike") rerollSession.result = null;
     const label = OCCASIONS[outfit.occasion].label;
     const result = performGenerationAndRender({ mode: "reroll", reason, limits: reason === "dislike" ? undefined : limits });
-    rerollSession.keep = false;
     if (result.kept) {
       Object.assign(today, before);
       rerollSession = createRerollSession();
