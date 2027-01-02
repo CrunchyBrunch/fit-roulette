@@ -26,7 +26,7 @@ None of these, except the worker, touches the page, storage or the network on it
 3. **Layers.** A base, a mid layer and an outer layer. Extra pieces need a reason such as warmth, rain, wind or a user lock. One layer that comes close beats two.
 4. **Scoring.** Every top, bottom, shoe and layer combination gets a score for color, dress level, pattern, warmth, rest since last worn, and your saved likes. Above 420,000 combinations it scores a shortlist of the best bases and reports `exact: false`.
 5. **Belt, socks, accessory.** Chosen after the outfit is final, to match it.
-6. **Asking again.** Outfits already shown today stay away until the others run out, and their pieces lose points, so the next outfit really differs. This holds after a reopen, a new hour, new weather, an undone log or a deleted piece. Changing the occasion starts over. So does changing the weather settings or the piece you keep, until the next reopen, hour or forecast.
+6. **Asking again.** Outfits already shown today stay away until the others run out, and their pieces lose points, so the next outfit really differs. This holds after a reopen, a new hour, new weather, an undone log, a deleted piece or a wash. Changing the occasion starts over. So does changing the weather settings or the piece you keep, until the next reopen, hour or forecast.
 
 Warmth is judged twice: with all layers on at the coldest hour, and with layers off at the warmest.
 
