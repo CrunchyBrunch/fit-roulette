@@ -32,7 +32,11 @@ const PATIENCE_MS = 2500;
 async function openApp(request) {
   const online = fetch(request);
   // A redirect is a real answer: the app may have moved to another address.
-  const usable = online.then((response) => (response.ok || response.type === "opaqueredirect" ? response : null)).catch(() => null);
+  const usable = online.then(async (response) => {
+    if (!response.ok) return response.type === "opaqueredirect" ? response : null;
+    await response.clone().arrayBuffer(); // Half a page is not an answer.
+    return response;
+  }).catch(() => null);
   const waited = new Promise((resolve) => { setTimeout(resolve, PATIENCE_MS, null); });
   return await Promise.race([usable, waited]) || await caches.match("./index.html", { cacheName: CACHE_NAME }) || online;
 }
@@ -44,8 +48,10 @@ self.addEventListener("install", (event) => {
         const canonicalUrl = new URL(asset, self.location.href);
         const updateUrl = new URL(canonicalUrl);
         updateUrl.searchParams.set("v", ASSET_VERSION);
-        return fetch(updateUrl, { cache: "reload" }).then((response) => {
+        return fetch(updateUrl, { cache: "reload" }).then(async (response) => {
           if (!response.ok) throw new Error(`Could not cache ${asset}: ${response.status}`);
+          // A host can serve the last release's page for a while. Try again later.
+          if (SHELL_PATHS.includes(canonicalUrl.pathname) && !(await response.clone().text()).includes(`app.js?v=${ASSET_VERSION}"`)) throw new Error(`${asset} is from another release.`);
           return Promise.all([
             cache.put(canonicalUrl, response.clone()),
             cache.put(updateUrl, response)

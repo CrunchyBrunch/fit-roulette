@@ -54,6 +54,9 @@ function beltsInTheRain() {
   const beltless = pick(noRain.map((item) => (item === free ? { ...item, beltMode: "none" } : item)), true);
   assert(beltless.outfits.length && beltless.outfits.every((outfit) => outfit.items.some((item) => item.id === free.id)));
 
+  const soaked = pick(noRain.map((item) => (item.category !== "bottom" ? item : { ...item, rainPolicy: "avoid", ...(item === free ? { beltMode: "none", preference: "avoid" } : { preference: "favorite" }) })), true);
+  assert(soaked.outfits.every((outfit) => outfit.items.some((item) => item.id === free.id)), "When no bottoms like rain, one without a wet belt still comes first.");
+
   // Rain can be excused. Never Pair and a closet with no belt cannot.
   const pants = noRain.filter((item) => item.category === "bottom");
   const belts = noRain.filter((item) => item.category === "belt");
@@ -187,6 +190,34 @@ async function smallCloset(browser, url) {
   await page.context().close();
 }
 
+// Three outfits, so a forgotten one shows up at once.
+async function threeOutfits(browser, url) {
+  const steps = {
+    "swap, reopen": async (page, swap) => { await swap(); await page.reload(); },
+    "reopen, swap": async (page, swap) => { await page.reload(); await swap(); }
+  };
+  for (const [name, run] of Object.entries(steps)) {
+    const page = await openCloset(browser, url, null, { change(state) {
+      const casual = (category) => state.wardrobe.find((item) => item.category === category && item.occasions.includes("casual"));
+      const top = casual("top");
+      state.wardrobe = [top, { ...top, id: "second-top" }, { ...top, id: "third-top" }, casual("bottom"), casual("shoes")];
+    } });
+    const seen = [await shown(page)];
+    await run(page, async () => {
+      await page.locator(".piece-button").first().click();
+      await page.locator(".swap-choice").first().click();
+      seen.push(await shown(page));
+    });
+    assert(!seen.includes(await another(page)), `After ${name}, the third outfit is the one left.`);
+    // A disliked outfit stays away even when there is little else.
+    const disliked = await shown(page);
+    await page.locator('[data-reason="dislike"]').click();
+    for (let tap = 0; tap < 4; tap += 1) assert.notEqual(await another(page), disliked, "A disliked outfit came back.");
+    assert.deepEqual(page.issues, []);
+    await page.context().close();
+  }
+}
+
 // A host that can release a new version, drop files, fail, stall or move away.
 function host() {
   const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" };
@@ -199,6 +230,7 @@ function host() {
     const file = path.join(root, path.normalize(name));
     const page = name === "/index.html";
     if (state.mode === "stall" && page) return;
+    if (state.mode === "half a page" && page) { response.writeHead(200, { "content-type": "text/html" }); response.write("<!doctype html><title>Half</title>"); return; }
     if (state.mode === "no scripts" && name.endsWith(".js")) { request.socket.destroy(); return; }
     if (state.mode === "fail" && page) { response.writeHead(503, { "content-type": "text/html" }); response.end("<title>Unavailable</title>"); return; }
     if (state.mode === "moved" && page) { response.writeHead(301, { location: "/icons/favicon-32.png" }); response.end(); return; }
@@ -206,7 +238,7 @@ function host() {
     let body = fs.readFileSync(file);
     if (/\.(html|js)$/.test(name)) {
       const before = body.toString().replace(/\r\n/g, "\n");
-      let text = before.replaceAll(current, state.version);
+      let text = before.replaceAll(current, page && state.mode === "old page" ? current : state.version);
       if (page) text = text.replace(hash(before), hash(text));
       body = Buffer.from(text);
     }
@@ -240,9 +272,9 @@ async function badConnections(browser) {
       await opens(page, current, "A failing host must not replace the app with an error page.");
       await context.close();
     }
-    {
+    for (const mode of ["stall", "half a page"]) {
       const { context, page } = await installed();
-      state.mode = "stall";
+      state.mode = mode;
       const started = Date.now();
       await page.reload({ timeout: 15000 });
       await opens(page, current, "A stalled connection must still open the app.");
@@ -268,6 +300,21 @@ async function badConnections(browser) {
       await context.setOffline(true);
       await page.reload();
       await opens(page, "99.0.0", "The release must open offline.");
+      await context.close();
+    }
+    {
+      // New files with the last release's page must not be installed together.
+      const { context, page } = await installed();
+      Object.assign(state, { mode: "old page", version: "99.0.0" });
+      await page.reload();
+      await page.evaluate(() => navigator.serviceWorker.register("./sw.js?v=99.0.0", { updateViaCache: "none" }).then((registration) => new Promise((resolve) => {
+        const worker = registration.installing;
+        if (!worker) resolve();
+        else worker.addEventListener("statechange", () => { if (["redundant", "activated"].includes(worker.state)) resolve(); });
+      })));
+      await context.setOffline(true);
+      await page.reload();
+      await opens(page, current, "A mixed release must not replace the working app.");
       await context.close();
     }
     {
@@ -301,6 +348,7 @@ async function badConnections(browser) {
       try {
         await run(`another outfit, ${type.name()}`, () => anotherIsAnother(browser, url, type === chromium ? [null, -3, 12, 24] : [12]));
         await run(`a wet belt on screen, ${type.name()}`, () => wetBeltOnScreen(browser, url));
+        await run(`three outfits, ${type.name()}`, () => threeOutfits(browser, url));
         await run(`a small closet, ${type.name()}`, () => smallCloset(browser, url));
         // Playwright drives service workers and offline mode only in Chromium.
         if (type === chromium) await run("bad connections", () => badConnections(browser));

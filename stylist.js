@@ -345,14 +345,16 @@
         return [locked];
       }
       const pool = usable.filter((item) => fillsSlot(item, kind) && !beltless(item));
-      const fit = pool.filter((item) => item === locked || !unfit(item, rule));
-      const dry = fit.filter((item) => !wetBelt(item));
-      if (dry.length || !required) return dry;
-      if ((fit.length ? fit : pool).some(wetBelt)) notices.push({ code: "rain", slot: "belt" });
-      if (fit.length) return fit;
+      const suited = pool.filter((item) => item === locked || !unfit(item, rule));
+      const fit = suited.filter((item) => !wetBelt(item));
+      if (fit.length || !required || !pool.length) return fit;
       // Say so when nothing in this slot suits the day. Never hide it.
-      if (pool.length) notices.push({ code: unfit(pool[0], rule), slot: kind });
-      return pool;
+      if (!suited.length) notices.push({ code: unfit(pool[0], rule), slot: kind });
+      const rest = suited.length ? suited : pool;
+      const dry = rest.filter((item) => !wetBelt(item));
+      if (dry.length) return dry;
+      notices.push({ code: "rain", slot: "belt" });
+      return rest;
     };
     const tops = choices("top", true);
     const bottoms = choices("bottom", true);

@@ -3959,7 +3959,7 @@
       const { seen, seenOutfits } = rerollSession;
       rerollSession = createRerollSession(contextKey);
       // New weather, a new hour or a reopen must not bring back what you passed.
-      if (options.again) Object.assign(rerollSession, { seen, seenOutfits: seenOutfits.length ? seenOutfits : shownToday() });
+      if (options.again) Object.assign(rerollSession, { seen, seenOutfits: shownToday(seenOutfits) });
     }
     if (!rerollSession.result || options.limits) {
       rerollSession.result = Stylist.pick({ ...stylistRequest(occasionId, buildAroundId), limits: options.limits });
@@ -3987,13 +3987,17 @@
     return dressUp({ ...choice, items: [...choice.items], notices: noticesFor(stylistRequest(occasionId, buildAroundId), choice.items) }, occasionId, buildAroundId);
   }
 
-  // What today has shown, from the saved record, with the one on screen last.
-  function shownToday() {
-    const current = currentOutfit?.items ? [currentOutfit.items.map((item) => item.id)] : [];
-    return [...todayState().seen, ...current].map((ids) => {
-      const items = ids.map(findItem).filter(Boolean);
-      return { items, coreSignature: Stylist.signatureOf(items.filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category))) };
+  // What today has shown, from the saved record and this session. Each outfit
+  // counts once, in the order last seen, with the one on screen last.
+  function shownToday(session) {
+    const shown = new Map();
+    const current = currentOutfit?.items ? [currentOutfit] : [];
+    [...todayState().seen.map((ids) => ({ items: ids.map(findItem).filter(Boolean) })), ...session, ...current].forEach(({ items }) => {
+      const coreSignature = Stylist.signatureOf(items.filter((item) => ["top", "layer", "bottom", "shoes"].includes(item.category)));
+      shown.delete(coreSignature);
+      shown.set(coreSignature, { items, coreSignature });
     });
+    return [...shown.values()];
   }
 
   function noOutfitMessage(result, occasionId) {
@@ -4046,6 +4050,8 @@
     if (reason === "too_casual") { today.formalityShift = clampShift(today.formalityShift + 0.5, 1.5); limits.minFormality = outfit.formality + 0.2; }
     today.touched = true;
     Signals.record(signals, { type: "reject", reason, ...signalFor(outfit) });
+    // Pick again, so a disliked outfit is gone from the list and not just passed.
+    if (reason === "dislike") rerollSession.result = null;
     const label = OCCASIONS[outfit.occasion].label;
     const result = performGenerationAndRender({ mode: "reroll", reason, limits: reason === "dislike" ? undefined : limits });
     if (result.kept) {
