@@ -1226,13 +1226,18 @@
     const label = OCCASIONS[outfit.occasion]?.label || "";
     if (outfit.changeNote) lines.push(outfit.changeNote);
     const rainFrom = day && day.wetFromHour !== null && day.wetFromHour > new Date(weatherNow()).getHours() + 1 ? ` from ${hourLabel(day.wetFromHour)}` : "";
-    (outfit.notices || []).forEach((notice) => {
+    const notices = outfit.notices || [];
+    const wet = notices.filter((notice) => notice.code === "rain");
+    // Several pieces share one line, so the two-line limit never hides one.
+    if (wet.length > 1) lines.push(`Rain likely${rainFrom}, and these are marked no-rain: ${wet.map((notice) => notice.chosen || outfit.items.find((item) => item.category === notice.slot)?.name).filter(Boolean).join(", ")}.`);
+    notices.forEach((notice) => {
+      if (notice.code === "rain" && wet.length > 1) return;
       if (notice.chosen) {
         lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, and ${notice.chosen} is marked no-rain.` : `It's cold for ${notice.chosen}.`);
         return;
       }
-      const slot = { shoes: "pair", bottom: "pair of bottoms", top: "top", belt: "belt" }[notice.slot];
-      lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} for ${label} is marked no-rain.` : `Every ${slot} for ${label} is a warm-weather one.`);
+      const slot = { shoes: `pair for ${label}`, bottom: `pair of bottoms for ${label}`, top: `top for ${label}`, belt: "belt that goes with these bottoms" }[notice.slot];
+      lines.push(notice.code === "rain" ? `Rain likely${rainFrom}, but every ${slot} is marked no-rain.` : `Every ${slot} is a warm-weather one.`);
     });
     if (day && !lines.length) {
       const outer = named(outfit.shellId) || named(outfit.midId);
@@ -3919,8 +3924,8 @@
       const ids = outfit.items.map((item) => item.id);
       const repeat = today.items.join("|") === ids.join("|");
       Object.assign(today, { occasion: outfit.occasion, lockedId: outfit.buildAroundId || "", items: ids, status: "ready", logId: "" });
+      if (!repeat) today.seen.push(ids);
       if (!repeat && record) {
-        today.seen.push(ids);
         Signals.record(signals, { type: "shown", place: today.seen.length, ...signalFor(outfit) });
         trail = trail.slice(0, trailAt + 1);
         trail.push(outfit);
@@ -3978,7 +3983,8 @@
     if (!choice) {
       rerollSession.repeatsEnabled = true;
       rerollSession.message = pool.length === 1 ? "Only one valid outfit matches these settings." : `You've seen all ${pool.length} valid outfits for these settings. Repeats are now allowed.`;
-      const current = rerollSession.seenOutfits.at(-1);
+      // The one on screen, which after going back is not the last one picked.
+      const current = shownToday(rerollSession.seenOutfits).at(-1);
       rerollSession.seenOutfits = current && pool.length > 1 ? [current] : [];
       choice = Stylist.next(pool, rerollSession.seenOutfits) || pool[0];
     }

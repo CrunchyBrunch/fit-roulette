@@ -111,7 +111,6 @@ async function another(page) {
 // Each way the in-memory list of shown outfits used to be lost.
 const RETURNS = {
   "a reopen": (page) => page.reload(),
-  // A swap is not a suggestion, so only the outfit on screen records it.
   "a swap and a reopen": async (page) => {
     await page.locator(".piece-button").first().click();
     await page.locator(".swap-choice").first().click();
@@ -162,7 +161,7 @@ async function wetBeltOnScreen(browser, url) {
     });
   } });
   const first = await shown(page);
-  assert.match(await page.locator("#outfitWhy").innerText(), /every belt for Work \/ Office is marked no-rain/);
+  assert.match(await page.locator("#outfitWhy").innerText(), /every belt that goes with these bottoms is marked no-rain/);
   await page.clock.setFixedTime(morning(9));
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
   await page.waitForTimeout(200);
@@ -189,6 +188,44 @@ async function smallCloset(browser, url) {
   assert.equal(await shown(page), second);
   assert.equal(await another(page), first, "With two outfits, another is the other one.");
   assert.equal(await another(page), second);
+  await page.locator("#previousOutfitBtn").click();
+  const back = await shown(page);
+  assert.notEqual(await another(page), back, "After going back, another is still not the one on screen.");
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
+// An outfit made by a swap and then passed is remembered after a reopen too.
+async function passedSwap(browser, url) {
+  const page = await openCloset(browser, url, null, { change(state) {
+    const casual = (category) => state.wardrobe.find((item) => item.category === category && item.occasions.includes("casual"));
+    const top = casual("top");
+    state.wardrobe = [top, ...["b", "c", "d"].map((id) => ({ ...top, id })), casual("bottom"), casual("shoes")];
+  } });
+  const seen = [await shown(page)];
+  await page.locator(".piece-button").first().click();
+  await page.locator(".swap-choice").first().click();
+  seen.push(await shown(page), await another(page));
+  assert.equal(new Set(seen).size, 3);
+  await page.reload();
+  assert(!seen.includes(await another(page)), "The fourth outfit is the one left.");
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
+// Two lines must still name every piece that should not get wet.
+async function everyWetPieceNamed(browser, url) {
+  const page = await openCloset(browser, url, 10, { rain: 90, change(state) {
+    state.settings.defaultOccasion = "work";
+    state.wardrobe.forEach((item) => {
+      if (item.category === "bottom") item.beltMode = "required";
+      if (["top", "bottom", "shoes", "belt"].includes(item.category)) item.rainPolicy = "avoid";
+    });
+  } });
+  const names = await page.evaluate(() => window.__fitRouletteTest.getCurrentOutfit().items.filter((item) => item.rainPolicy === "avoid").map((item) => item.name));
+  assert.equal(names.length, 4);
+  const why = await page.locator("#outfitWhy").innerText();
+  names.forEach((name) => assert(why.includes(name), `${name} is missing from: ${why}`));
   assert.deepEqual(page.issues, []);
   await page.context().close();
 }
@@ -236,6 +273,7 @@ function host() {
     if (state.mode === "half a page" && page) { response.writeHead(200, { "content-type": "text/html" }); response.write("<!doctype html><title>Half</title>"); return; }
     if (state.mode === "no scripts" && name.endsWith(".js")) { request.socket.destroy(); return; }
     if (state.mode === "fail" && page) { response.writeHead(503, { "content-type": "text/html" }); response.end("<title>Unavailable</title>"); return; }
+    if (state.mode === "short address" && pathname === "/index.html") { response.writeHead(301, { location: "/" }); response.end(); return; }
     if (state.mode === "moved" && page) { response.writeHead(301, { location: "/icons/favicon-32.png" }); response.end(); return; }
     if (!file.startsWith(root) || !fs.existsSync(file)) { response.writeHead(404); response.end(); return; }
     let body = fs.readFileSync(file);
@@ -253,8 +291,8 @@ function host() {
 
 async function badConnections(browser) {
   const { server, state, current, url } = await host();
-  const installed = async () => {
-    Object.assign(state, { mode: "", version: current });
+  const installed = async (mode = "") => {
+    Object.assign(state, { mode, version: current });
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(url);
@@ -321,6 +359,14 @@ async function badConnections(browser) {
       await context.close();
     }
     {
+      // Some hosts redirect index.html to the folder that holds it.
+      const { context, page } = await installed("short address");
+      await context.setOffline(true);
+      await page.reload();
+      await opens(page, current, "The app must open offline on a host that redirects index.html.");
+      await context.close();
+    }
+    {
       // If the site moves to its own address, the old one must let go.
       const { context, page } = await installed();
       state.mode = "moved";
@@ -353,6 +399,8 @@ async function badConnections(browser) {
         await run(`a wet belt on screen, ${type.name()}`, () => wetBeltOnScreen(browser, url));
         await run(`three outfits, ${type.name()}`, () => threeOutfits(browser, url));
         await run(`a small closet, ${type.name()}`, () => smallCloset(browser, url));
+        await run(`a passed swap, ${type.name()}`, () => passedSwap(browser, url));
+        await run(`every wet piece named, ${type.name()}`, () => everyWetPieceNamed(browser, url));
         // Playwright drives service workers and offline mode only in Chromium.
         if (type === chromium) await run("bad connections", () => badConnections(browser));
       } finally { await browser.close(); }

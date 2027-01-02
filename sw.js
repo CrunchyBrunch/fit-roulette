@@ -50,6 +50,8 @@ self.addEventListener("install", (event) => {
         updateUrl.searchParams.set("v", ASSET_VERSION);
         return fetch(updateUrl, { cache: "reload" }).then(async (response) => {
           if (!response.ok) throw new Error(`Could not cache ${asset}: ${response.status}`);
+          // Browsers refuse to open the app from a redirected copy, so keep a plain one.
+          if (response.redirected) response = new Response(await response.blob(), { headers: response.headers });
           // A host can serve the last release's page for a while. Try again later.
           if (SHELL_PATHS.includes(canonicalUrl.pathname) && !(await response.clone().text()).includes(`app.js?v=${ASSET_VERSION}"`)) throw new Error(`${asset} is from another release.`);
           return Promise.all([
