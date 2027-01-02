@@ -3780,9 +3780,12 @@
       restored.notices = noticesFor(request, saved);
       if (today.lockedId) renderBuildAroundOptions({ selectedItemId: today.lockedId });
       showOutfit(dressUp(restored, today.occasion, today.lockedId), { silent: true });
+      // It may have turned wet or cold while the app was closed.
+      if (!today.touched && restored.notices.some((notice) => notice.chosen)) refreshReadyOutfit("");
       return;
     }
-    performGenerationAndRender({ mode: "generate", silent: true });
+    // A piece is gone. What you already passed today still counts.
+    performGenerationAndRender({ mode: "generate", silent: true, keepShifts: true, again: true });
     if (currentOutfit?.code !== "missing") return;
     // Nothing to wear for the usual occasion. Open on one that works.
     const ready = OCCASION_ORDER.find((id) => Stylist.pick(stylistRequest(id)).outfits.length);
@@ -3804,7 +3807,7 @@
 
   // New weather can make the waiting outfit wrong. Replace it only if you have
   // not touched it, and only when the new one is clearly better.
-  function refreshReadyOutfit() {
+  function refreshReadyOutfit(note = "Updated for the latest forecast.") {
     const today = todayState();
     if (resultState !== "outfit" || !currentOutfit || currentOutfit.error) { renderResult(); return; }
     const request = stylistRequest(currentOutfit.occasion, currentOutfit.buildAroundId || "");
@@ -3822,7 +3825,7 @@
     const unfit = currentOutfit.items.some((item) => Stylist.unfit(item, Stylist.rules(request.day, request.occasion)) && !excused.has(item.category));
     if (best && (!now || unfit || best.score - now.score > 10)) {
       rerollSession = createRerollSession();
-      showOutfit(dressUp({ ...best, notices: noticesFor(request, best.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note: "Updated for the latest forecast." });
+      showOutfit(dressUp({ ...best, notices: noticesFor(request, best.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || ""), { note });
     } else if (now) {
       currentOutfit = dressUp({ ...now, notices: noticesFor(request, now.items) }, currentOutfit.occasion, currentOutfit.buildAroundId || "");
       renderResult();
@@ -3906,7 +3909,7 @@
       Signals.record(signals, { type: "another", ...signalFor(previous) });
       today.touched = true;
     }
-    const outfit = pickOutfit(occasionId, buildAroundId, { limits: options.limits, again: mode === "reroll" });
+    const outfit = pickOutfit(occasionId, buildAroundId, { limits: options.limits, again: options.again || mode === "reroll" });
     if (outfit.error && previous && options.limits) return { ...outfit, kept: true };
     showOutfit(outfit, { silent: options.silent, direction: mode === "reroll" ? "next" : "", previous });
     return currentOutfit;
