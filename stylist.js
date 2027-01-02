@@ -328,14 +328,22 @@
     const notices = [];
     // A bottom that needs a belt is out when no belt can go with it. Shoes that
     // need socks drop back when there are none, so bare options come first.
-    const wearableWith = (category, item) => usable.some((other) => other.category === category && !unfit(other, rule) && !neverPair(item, other, context));
-    const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item);
+    const wearableWith = (category, item, anyWeather = false) => usable.some((other) => other.category === category && (anyWeather || !unfit(other, rule)) && !neverPair(item, other, context));
+    const needsBelt = (item) => item.category === "bottom" && item.beltMode === "required";
+    const beltless = (item) => needsBelt(item) && !wearableWith("belt", item, true);
+    const wetBelt = (item) => needsBelt(item) && !wearableWith("belt", item);
     const sockless = (item) => item.category === "shoes" && item.subtype !== "sandals" && !wearableWith("socks", item);
     const choices = (kind, required) => {
-      if (locked && !lockedUpper && fillsSlot(locked, kind)) return [locked];
+      if (locked && !lockedUpper && fillsSlot(locked, kind)) {
+        if (wetBelt(locked)) notices.push({ code: "rain", slot: "belt" });
+        return [locked];
+      }
       const pool = usable.filter((item) => fillsSlot(item, kind) && !beltless(item));
       const fit = pool.filter((item) => item === locked || !unfit(item, rule));
-      if (fit.length || !required) return fit;
+      const dry = fit.filter((item) => !wetBelt(item));
+      if (dry.length || !required) return dry;
+      if ((fit.length ? fit : pool).some(wetBelt)) notices.push({ code: "rain", slot: "belt" });
+      if (fit.length) return fit;
       // Say so when nothing in this slot suits the day. Never hide it.
       if (pool.length) notices.push({ code: unfit(pool[0], rule), slot: kind });
       return pool;
@@ -509,8 +517,8 @@
     const result = { items, beltId: "", sockId: "", accessoryId: "", missing: [] };
     const clear = (item) => items.every((other) => !neverPair(item, other, context));
     const liked = (item) => items.filter((other) => context.relations.get(pairKey(item.id, other.id)) === "prefer").length * 14;
-    const best = (category, score, test = () => true) => usable
-      .filter((item) => item.category === category && test(item) && !unfit(item, rule) && clear(item))
+    const best = (category, score, test = () => true, anyWeather = false) => usable
+      .filter((item) => item.category === category && test(item) && (anyWeather || !unfit(item, rule)) && clear(item))
       .map((item) => ({ item, score: score(item) + liked(item) - restCost(item, context) + (PREFERENCE[item.preference] || 0) * 0.4 }))
       .sort((a, b) => b.score - a.score || (String(a.item.id) < String(b.item.id) ? -1 : 1))[0];
     const take = (item, field) => { items.push(item); result[field] = item.id; };
@@ -520,7 +528,9 @@
       if (bottom.beltMode === "none" || !clear(locked)) return null;
       take(locked, "beltId");
     } else if (bottom.beltMode !== "none") {
-      const belt = best("belt", (item) => beltMatch(item, shoes));
+      // Bottoms that need a belt get a no-rain one only when that is all there is.
+      const wet = bottom.beltMode === "required" && !usable.some((item) => item.category === "belt" && !unfit(item, rule) && !neverPair(bottom, item, context));
+      const belt = best("belt", (item) => beltMatch(item, shoes), undefined, wet);
       if (belt && (bottom.beltMode === "required" || (occasion.belt && belt.score > 0))) take(belt.item, "beltId");
       else if (bottom.beltMode === "required") return null;
     }

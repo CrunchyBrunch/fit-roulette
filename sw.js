@@ -1,5 +1,5 @@
-const CACHE_NAME = "fit-roulette-v2.3.1";
-const ASSET_VERSION = "2.3.1";
+const CACHE_NAME = "fit-roulette-v2.3.2";
+const ASSET_VERSION = "2.3.2";
 const APP_ASSETS = [
   "./",
   "./index.html",
@@ -23,9 +23,19 @@ const APP_ASSETS = [
   "./icons/favicon-32.png"
 ];
 
-// Only the app page may become the page that opens offline. Other files and
-// error pages live under the same scope.
+// Opening the app asks the network first, so a release shows at once. When the
+// network is slow, fails or returns an error, the installed page opens instead.
+// That page is written only by install, together with the files it needs.
 const SHELL_PATHS = ["./", "./index.html"].map((page) => new URL(page, self.location.href).pathname);
+const PATIENCE_MS = 2500;
+
+async function openApp(request) {
+  const online = fetch(request);
+  // A redirect is a real answer: the app may have moved to another address.
+  const usable = online.then((response) => (response.ok || response.type === "opaqueredirect" ? response : null)).catch(() => null);
+  const waited = new Promise((resolve) => { setTimeout(resolve, PATIENCE_MS, null); });
+  return await Promise.race([usable, waited]) || await caches.match("./index.html", { cacheName: CACHE_NAME }) || online;
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -68,17 +78,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok && SHELL_PATHS.includes(url.pathname)) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match("./index.html"))
-    );
+    event.respondWith(SHELL_PATHS.includes(url.pathname) ? openApp(request) : fetch(request).catch(() => caches.match("./index.html")));
     return;
   }
 

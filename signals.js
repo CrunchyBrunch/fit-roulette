@@ -69,7 +69,7 @@
         date: today.date, occasion: text(today.occasion, 20), status: today.status === "worn" ? "worn" : "ready", logId: text(today.logId, 120),
         touched: today.touched === true, lockedId: text(today.lockedId, 120),
         warmthShift: number(today.warmthShift, -1, 1) || 0, formalityShift: number(today.formalityShift, -3, 3) || 0,
-        items: ids(today.items), seen: (Array.isArray(today.seen) ? today.seen : []).map(ids).filter((entry) => entry.length).slice(-40)
+        items: ids(today.items), seen: (Array.isArray(today.seen) ? today.seen : []).map((entry) => ids(entry)).filter((entry) => entry.length).slice(-40)
       };
     }
     const taste = raw.taste;
