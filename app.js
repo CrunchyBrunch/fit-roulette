@@ -519,9 +519,11 @@
       if (!weatherStorageCurrent()) {
         cancelWeather();
         renderWeatherControls();
+        adoptOtherTab();
       }
     });
     window.addEventListener("pageshow", () => {
+      adoptOtherTab();
       if (document.documentElement.dataset?.view === "history") historyView?.resume();
       ensureAutomaticWeather("pageshow");
     });
@@ -709,11 +711,37 @@
     performGenerationAndRender({ mode: "generate", keepShifts: true });
   }
 
-  // Weather shares the closet's storage key. Remember the exact bytes we read
-  // or successfully wrote so an old tab cannot save a forecast over a newer log.
+  // Remember the exact bytes we read or successfully wrote, so an old tab
+  // cannot save a forecast, an edit or a log over a newer log.
   function writePrimary(bytes) {
+    if (changedElsewhere()) {
+      // The caller undoes its change first. Then a second try can work.
+      setTimeout(() => {
+        adoptOtherTab();
+        showToast("Your closet changed in another tab. Try again.");
+      });
+      throw new Error("The closet changed in another tab.");
+    }
     localStorage.setItem(STORAGE_KEY, bytes);
     primaryBytes = bytes;
+  }
+
+  function changedElsewhere() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved !== null && saved !== primaryBytes;
+  }
+
+  // Another tab saved. Start again from its closet, as a reload would.
+  function adoptOtherTab() {
+    if (!changedElsewhere()) return;
+    closeSwapDialog();
+    storageWriteLocked = false;
+    loadIssue = null;
+    appState = loadState();
+    signals = Signals.load(localStorage);
+    applyTheme(appState.settings.theme);
+    invalidateGenerationState();
+    renderAll();
   }
 
   function weatherStorageCurrent() {
@@ -4105,12 +4133,15 @@
     invalidateGenerationIndexes();
     rerollSession = createRerollSession();
     renderBuildAroundOptions();
-    if (alternatives.length) {
+    // Other socks or another belt leave the same outfit on screen.
+    const seen = new Set(shownToday([]).map((entry) => entry.coreSignature).filter((core) => core !== outfit?.coreSignature));
+    const fresh = alternatives.find((entry) => !seen.has(entry.coreSignature));
+    if (fresh) {
       const lockedId = outfit.buildAroundId === itemId ? "" : outfit.buildAroundId;
-      const notices = noticesFor(stylistRequest(outfit.occasion, lockedId), alternatives[0].items);
-      showOutfit(dressUp({ ...alternatives[0], notices }, outfit.occasion, lockedId), { previous: outfit, direction: "swap" });
+      const notices = noticesFor(stylistRequest(outfit.occasion, lockedId), fresh.items);
+      showOutfit(dressUp({ ...fresh, notices }, outfit.occasion, lockedId), { previous: outfit, direction: "swap" });
     } else if (outfit && resultState === "outfit") {
-      performGenerationAndRender({ mode: "generate", keepShifts: true });
+      performGenerationAndRender({ mode: "generate", keepShifts: true, again: true });
     }
     saveSignals();
     renderCloset();

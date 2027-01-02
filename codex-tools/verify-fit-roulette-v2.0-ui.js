@@ -225,6 +225,30 @@ async function weatherFlow(browser, url) {
   await none.context().close();
 }
 
+// Every top was shown with these bottoms, so the next outfit needs the others.
+async function washAfterSeeing(browser, url) {
+  const now = at(8);
+  const state = closet(now);
+  const casual = (category, count) => state.wardrobe.filter((item) => item.category === category && item.occasions.includes("casual")).slice(0, count);
+  state.wardrobe = [...casual("top", 3), ...casual("bottom", 2), ...casual("shoes", 1)];
+  const page = await open(browser, url, { state, now });
+  const seen = await page.evaluate(() => {
+    const api = window.__fitRouletteTest;
+    const ids = () => api.getCurrentOutfit().items.map((item) => item.id).sort().join("|");
+    const shown = [ids()];
+    for (let count = 0; count < 2; count += 1) {
+      const top = api.getCurrentOutfit().topId;
+      api.applySwapChoice(top, api.validSwapChoices(api.getCurrentOutfit().items.find((item) => item.id === top)).find((choice) => !shown.join("|").includes(choice.replacementId)));
+      shown.push(ids());
+    }
+    return shown;
+  });
+  await page.locator('[data-reason="wash"]').click();
+  await page.locator(`[data-item-id="${(await outfit(page)).top}"][data-result-action="swap"]`).click();
+  assert(!seen.includes((await outfit(page)).ids.sort().join("|")), "The wash brings back no outfit from earlier today.");
+  await page.context().close();
+}
+
 async function backupFlow(browser, url) {
   const now = at(8);
   const page = await open(browser, url, { state: closet(now, forecast(now, 8)), now });
@@ -393,6 +417,7 @@ async function accessibility(browser, url) {
       if (name === "chromium") {
         await weatherFlow(browser, url);
         await backupFlow(browser, url);
+        await washAfterSeeing(browser, url);
         await learningFlow(browser, url);
         await longHistory(browser, url);
         await accessibility(browser, url);

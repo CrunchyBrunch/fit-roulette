@@ -228,6 +228,12 @@ async function interruptedWeather(browser, url) {
     await page.evaluate(() => window.__fitRouletteTest.ensureAutomaticWeather("visible-resume"));
     assert.deepEqual(await counts(), before);
     assert.equal(await saved(), changed);
+    // A save in this older tab keeps the outfit logged in the other one.
+    await page.click('[data-screen="settings"]');
+    await page.selectOption("#themeSelect", "dark");
+    const merged = JSON.parse(await saved());
+    assert.equal(merged.settings.theme, "dark");
+    assert.deepEqual(merged.history, JSON.parse(changed).history);
     assert.deepEqual(errors, []);
     console.log("PASS interrupted weather, resume and stale tab", browser.browserType().name());
   } finally { await context.close(); }

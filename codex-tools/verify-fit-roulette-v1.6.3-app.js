@@ -49,8 +49,17 @@ const before = functions(original("app.js"));
 const expected = new Map(before);
 // v2.3 keeps an in-memory copy of the exact last successful write for weather.
 // Pin the entire helper and every caller, including the transactional order.
+// It refuses to write over bytes that another tab saved.
 assert.equal(app.get("writePrimary"), [
   "  function writePrimary(bytes) {",
+  "    if (changedElsewhere()) {",
+  "      // The caller undoes its change first. Then a second try can work.",
+  "      setTimeout(() => {",
+  "        adoptOtherTab();",
+  "        showToast(\"Your closet changed in another tab. Try again.\");",
+  "      });",
+  "      throw new Error(\"The closet changed in another tab.\");",
+  "    }",
   "    localStorage.setItem(STORAGE_KEY, bytes);",
   "    primaryBytes = bytes;",
   "  }"
