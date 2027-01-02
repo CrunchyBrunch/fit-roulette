@@ -213,6 +213,81 @@ async function passedSwap(browser, url) {
   await page.context().close();
 }
 
+// Deleting the piece you wear starts a new outfit, not the whole day.
+async function deletedPiece(browser, url) {
+  const page = await openCloset(browser, url, null, { change(state) {
+    const casual = (category) => state.wardrobe.find((item) => item.category === category && item.occasions.includes("casual"));
+    const top = casual("top");
+    state.wardrobe = [top, ...["b", "c", "d"].map((id) => ({ ...top, id, name: `Top ${id}` })), casual("bottom"), casual("shoes")];
+  } });
+  const seen = [await shown(page)];
+  for (let tap = 0; tap < 2; tap += 1) seen.push(await another(page));
+  assert.equal(new Set(seen).size, 3);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.evaluate(() => {
+    const api = window.__fitRouletteTest;
+    api.openItemDialog(api.getCurrentOutfit().items.find((item) => item.category === "top").id);
+    document.querySelector("#permanentDeleteBtn").closest("details").open = true;
+  });
+  await page.locator("#permanentDeleteBtn").click();
+  await page.waitForFunction(() => window.__fitRouletteTest.getState().wardrobe.length === 5);
+  assert(!seen.includes(await shown(page)), "After deleting a piece, an outfit already shown came back.");
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
+// Rain that arrives while the app is closed. Only an outfit you never touched
+// gives way; one you picked stays, with the reason beside it.
+async function dryThenWet(browser, url) {
+  for (const touched of [false, true]) {
+    const page = await openCloset(browser, url, 10, { rain: 5, change(state) {
+      state.settings.defaultOccasion = "work";
+      state.wardrobe.forEach((item) => {
+        if (item.category === "bottom") item.beltMode = "optional";
+        item.rainPolicy = item.category === "belt" ? "avoid" : "okay";
+      });
+    } });
+    if (touched) await another(page);
+    const before = await shown(page);
+    const belts = () => page.evaluate(() => window.__fitRouletteTest.getCurrentOutfit().items.filter((item) => item.category === "belt").length);
+    assert.equal(await belts(), 1);
+    await page.evaluate(() => {
+      const state = JSON.parse(localStorage.getItem("fitRoulette.v1"));
+      state.settings.weather.cached.hourly.rainChance.fill(90);
+      localStorage.setItem("fitRoulette.v1", JSON.stringify(state));
+    });
+    await page.reload();
+    const why = await page.locator("#outfitWhy").innerText();
+    if (touched) {
+      assert.equal(await shown(page), before, "An outfit you picked stays.");
+      assert.match(why, /is marked no-rain/);
+    } else {
+      assert.equal(await belts(), 0, "An optional no-rain belt stays home when it rains.");
+      assert(!/no-rain/.test(why), why);
+    }
+    assert.deepEqual(page.issues, []);
+    await page.context().close();
+  }
+}
+
+// Asking twice for a first outfit gives the same one and clears the list. The
+// outfit on screen still counts as shown.
+async function onScreenCounts(browser, url) {
+  const page = await openCloset(browser, url, null, { change(state) {
+    const casual = (category) => state.wardrobe.find((item) => item.category === category && item.occasions.includes("casual"));
+    const top = casual("top");
+    state.wardrobe = [top, { ...top, id: "second-top" }, casual("bottom"), casual("shoes")];
+  } });
+  const first = await shown(page);
+  await page.evaluate(() => window.__fitRouletteTest.generateAndRender({ mode: "generate" }));
+  assert.equal(await shown(page), first);
+  await page.locator('[data-reason="too_cold"]').click();
+  assert.equal(await shown(page), first, "Nothing warmer, so the outfit stays.");
+  assert.notEqual(await another(page), first, "Another brought back the outfit on screen.");
+  assert.deepEqual(page.issues, []);
+  await page.context().close();
+}
+
 // Two lines must still name every piece that should not get wet.
 async function everyWetPieceNamed(browser, url) {
   const page = await openCloset(browser, url, 10, { rain: 90, change(state) {
@@ -416,6 +491,9 @@ async function badConnections(browser) {
         await run(`three outfits, ${type.name()}`, () => threeOutfits(browser, url));
         await run(`a small closet, ${type.name()}`, () => smallCloset(browser, url));
         await run(`a passed swap, ${type.name()}`, () => passedSwap(browser, url));
+        await run(`a deleted piece, ${type.name()}`, () => deletedPiece(browser, url));
+        await run(`dry, then wet, ${type.name()}`, () => dryThenWet(browser, url));
+        await run(`the one on screen, ${type.name()}`, () => onScreenCounts(browser, url));
         await run(`every wet piece named, ${type.name()}`, () => everyWetPieceNamed(browser, url));
         // Playwright drives service workers and offline mode only in Chromium.
         if (type === chromium) await run("bad connections", () => badConnections(browser));
