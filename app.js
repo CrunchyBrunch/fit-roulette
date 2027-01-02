@@ -3638,7 +3638,6 @@
     closeSwapDialog({ restoreFocus: false });
     showOutfit(next, { direction: "swap", previous, record: false });
     rerollSession.seen.add(next.signature);
-    rerollSession.seenOutfits.push(next);
     trail = trail.slice(0, trailAt);
     trail.push(next);
     trailAt = trail.length - 1;
@@ -3925,6 +3924,8 @@
       const repeat = today.items.join("|") === ids.join("|");
       Object.assign(today, { occasion: outfit.occasion, lockedId: outfit.buildAroundId || "", items: ids, status: "ready", logId: "" });
       if (!repeat) today.seen.push(ids);
+      // After a swap or going back, the last one seen is the one on screen.
+      if (rerollSession.seenOutfits.at(-1)?.coreSignature !== outfit.coreSignature) rerollSession.seenOutfits.push(outfit);
       if (!repeat && record) {
         Signals.record(signals, { type: "shown", place: today.seen.length, ...signalFor(outfit) });
         trail = trail.slice(0, trailAt + 1);
@@ -3983,8 +3984,7 @@
     if (!choice) {
       rerollSession.repeatsEnabled = true;
       rerollSession.message = pool.length === 1 ? "Only one valid outfit matches these settings." : `You've seen all ${pool.length} valid outfits for these settings. Repeats are now allowed.`;
-      // The one on screen, which after going back is not the last one picked.
-      const current = shownToday(rerollSession.seenOutfits).at(-1);
+      const current = rerollSession.seenOutfits.at(-1);
       rerollSession.seenOutfits = current && pool.length > 1 ? [current] : [];
       choice = Stylist.next(pool, rerollSession.seenOutfits) || pool[0];
     }
