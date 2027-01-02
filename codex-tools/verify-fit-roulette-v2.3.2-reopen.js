@@ -40,7 +40,7 @@ function beltsInTheRain() {
   assert(swaps(noRain, stuck.outfits[0]).length, "One no-rain belt can be swapped for another.");
   const [kept] = noRain.filter((item) => item.category === "bottom" && item.occasions.includes("work"));
   const around = Stylist.pick({ wardrobe: noRain, history: [], pairRelationships: [], bannedCombos: [], occasion: "work", day: day(true), lockedId: kept.id, now: 0 });
-  assert(around.outfits.every((outfit) => outfit.items.includes(kept) && beltOf(outfit)) && around.notices.some((notice) => notice.slot === "belt"), "Keeping those bottoms works the same way.");
+  assert(around.outfits.length && around.outfits.every((outfit) => outfit.items.includes(kept) && beltOf(outfit)) && around.notices.some((notice) => notice.slot === "belt"), "Keeping those bottoms works the same way.");
 
   // One belt that can get wet is enough, and then the rule holds.
   const [spare] = noRain.filter((item) => item.category === "belt" && item.occasions.includes("work"));
@@ -50,15 +50,18 @@ function beltsInTheRain() {
   assert(!oneDry.notices.some((notice) => notice.slot === "belt"));
 
   // Bottoms that need no belt come before a wet belt.
+  const pants = noRain.filter((item) => item.category === "bottom" && item.occasions.includes("work"));
   const [free] = noRain.filter((item) => item.category === "bottom" && item.occasions.includes("work"));
   const beltless = pick(noRain.map((item) => (item === free ? { ...item, beltMode: "none" } : item)), true);
   assert(beltless.outfits.length && beltless.outfits.every((outfit) => outfit.items.some((item) => item.id === free.id)));
 
+  const mixed = noRain.map((item) => (item.category === "bottom" && item !== pants[0] ? { ...item, beltMode: "none" } : item));
+  const keptBelt = Stylist.pick({ wardrobe: mixed, history: [], pairRelationships: [], bannedCombos: [], occasion: "work", day: day(true), lockedId: spare.id, now: 0 });
+  assert(keptBelt.outfits.length && keptBelt.outfits.every((outfit) => beltOf(outfit).id === spare.id), "Keeping a no-rain belt on a wet day still finds an outfit.");
   const soaked = pick(noRain.map((item) => (item.category !== "bottom" ? item : { ...item, rainPolicy: "avoid", ...(item === free ? { beltMode: "none", preference: "avoid" } : { preference: "favorite" }) })), true);
-  assert(soaked.outfits.every((outfit) => outfit.items.some((item) => item.id === free.id)), "When no bottoms like rain, one without a wet belt still comes first.");
+  assert(soaked.outfits.length && soaked.outfits.every((outfit) => outfit.items.some((item) => item.id === free.id)), "When no bottoms like rain, one without a wet belt still comes first.");
 
   // Rain can be excused. Never Pair and a closet with no belt cannot.
-  const pants = noRain.filter((item) => item.category === "bottom");
   const belts = noRain.filter((item) => item.category === "belt");
   const never = pants.flatMap((bottom) => belts.map((belt) => ({ type: "never", itemIds: [bottom.id, belt.id].sort() })));
   assert.deepEqual(pick(noRain, true, never).missing, ["bottom"]);

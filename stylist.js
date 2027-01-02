@@ -336,8 +336,9 @@
     // A bottom that needs a belt is out when no belt can go with it. Shoes that
     // need socks drop back when there are none, so bare options come first.
     const wearableWith = (category, item) => usable.some((other) => other.category === category && !unfit(other, rule) && !neverPair(item, other, context));
-    const wetBelt = (item) => wetBeltOnly(item, usable, rule, context);
-    const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item) && !wetBelt(item);
+    // A belt you asked to keep is your choice, whatever the weather.
+    const wetBelt = (item) => locked?.category !== "belt" && wetBeltOnly(item, usable, rule, context);
+    const beltless = (item) => item.category === "bottom" && item.beltMode === "required" && !wearableWith("belt", item) && !wetBeltOnly(item, usable, rule, context);
     const sockless = (item) => item.category === "shoes" && item.subtype !== "sandals" && !wearableWith("socks", item);
     const choices = (kind, required) => {
       if (locked && !lockedUpper && fillsSlot(locked, kind)) {
