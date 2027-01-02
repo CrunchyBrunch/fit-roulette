@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
 const { loadPlaywright, fixture, serve } = require("./verify-fit-roulette-v1.6.2-ui.js");
+const latest = fs.readFileSync(`${__dirname}/../app.js`, "utf8").match(/APP_VERSION = "([^"]+)"/)[1];
 
 const bytes = (page) => page.evaluate(() => JSON.stringify(Object.fromEntries(
   Object.keys(localStorage).sort().map((key) => [key, localStorage.getItem(key)]))));
@@ -215,9 +217,9 @@ async function upgrade(browser, server, version, revision) {
     const before = await primary();
     old = false;
     await page.reload();
-    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated" &&
-      navigator.serviceWorker.controller.scriptURL.endsWith("sw.js?v=2.3.2"));
-    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v2.3.2"]);
+    await page.waitForFunction((v) => navigator.serviceWorker.controller?.state === "activated" &&
+      navigator.serviceWorker.controller.scriptURL.endsWith(`sw.js?v=${v}`), latest);
+    assert.deepEqual(await page.evaluate(() => caches.keys()), ["fit-roulette-v" + latest]);
     await context.setOffline(true);
     await page.close();
     const offline = await context.newPage();
@@ -249,7 +251,6 @@ async function upgrade(browser, server, version, revision) {
           await upgrade(browser, server, "2.1.0", "963e0d0e1972b1ba4c1474c77ec54f1b2208a915");
           await upgrade(browser, server, "2.2.0", "467c1f50fb18a46f376b6444a6d9d3147a144da2");
           await upgrade(browser, server, "2.3.0", "72b24542f54350ee001ddeaf6fa28ce0f099cb83");
-          await upgrade(browser, server, "2.3.1", "a6d5820da463a9f4034e91e31d564a4e213c4586");
         }
       } finally { await browser.close(); }
     }

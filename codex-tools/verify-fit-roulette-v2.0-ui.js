@@ -273,6 +273,7 @@ async function backupFlow(browser, url) {
   await full.locator('.tab-button[data-screen="settings"]').click();
   await full.locator("#resetDemoBtn").click();
   assert.equal(await inMemory(), unchanged, "Nothing that failed to save may stay on screen.");
+  assert.equal(await full.evaluate(() => window.__fitRouletteTest.ensureAutomaticWeather("generation")), true, "Weather still knows the stored closet after a failed save.");
   await full.context().close();
 }
 

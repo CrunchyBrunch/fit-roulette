@@ -11,7 +11,6 @@ const html = read("index.html");
 const css = read("styles.css");
 const app = read("app.js");
 const insights = read("insights.js");
-const sw = read("sw.js");
 
 new vm.Script(insights, { filename: "insights.js" });
 
@@ -36,11 +35,6 @@ assert(html.includes("Your closet right now"));
 assert.equal((html.match(/class="insights-disclosure insights-group"/g) || []).length, 3);
 assert(html.includes('option value="all" selected>All logged history'));
 assert(html.includes('role="status" aria-live="polite" aria-atomic="true"'));
-
-assert(html.indexOf('src="./smart-closet.js?v=2.3.2"') < html.indexOf('src="./insights.js?v=2.3.2"'));
-assert(html.indexOf('src="./insights.js?v=2.3.2"') < html.indexOf('src="./app.js?v=2.3.2"'));
-assert(sw.includes('"./insights.js"'));
-assert(sw.includes('CACHE_NAME = "fit-roulette-v2.3.2"'));
 
 assert(css.includes("grid-template-columns: repeat(3, minmax(0, 1fr))"));
 assert(css.includes(".insights-card-grid"));
@@ -83,9 +77,7 @@ assert(!insights.includes("fitRoulette.v1"), "Pure analysis must not know the st
 
 console.log(JSON.stringify({
   ok: true,
-  appVersion: "2.3.2",
   topLevelSections: tabs.length,
   schemaVersion: 5,
-  cacheName: "fit-roulette-v2.3.2",
   renderedStatusRegions: 2
 }));

@@ -1,6 +1,7 @@
 const assert = require("assert/strict");
 const fs = require("fs");
 const { loadPlaywright, browserExecutable, serve, fixture, item, freshPage } = require("./verify-fit-roulette-v1.6.2-ui.js");
+const version = fs.readFileSync(`${__dirname}/../app.js`, "utf8").match(/APP_VERSION = "([^"]+)"/)[1];
 
 async function storage(page) {
   return page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("fitRoulette.v1")).sort().map((key) => [key, localStorage.getItem(key)])));
@@ -224,7 +225,7 @@ async function verifyDisplayAndOffline(browser, url) {
     assert.deepEqual(await storage(page), before);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    assert.equal(await page.evaluate(async () => Boolean(await (await caches.open("fit-roulette-v2.3.2")).match("./stylist.js?v=2.3.2"))), true);
+    assert.equal(await page.evaluate(async (v) => Boolean(await (await caches.open(`fit-roulette-v${v}`)).match(`./stylist.js?v=${v}`)), version), true);
     await context.setOffline(true);
     await page.reload({ waitUntil: "load" });
     assert.deepEqual(await storage(page), before);

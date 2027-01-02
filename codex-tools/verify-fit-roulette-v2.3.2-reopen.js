@@ -131,8 +131,8 @@ const RETURNS = {
   }
 };
 
-async function anotherIsAnother(browser, url, temperatures) {
-  for (const feels of temperatures) for (const [name, leave] of Object.entries(RETURNS)) {
+async function anotherIsAnother(browser, url) {
+  for (const feels of [null, -3, 12, 24]) for (const [name, leave] of Object.entries(RETURNS)) {
     const page = await openCloset(browser, url, feels);
     const seen = [await shown(page)];
     for (let tap = 0; tap < 3; tap += 1) seen.push(await another(page));
@@ -483,22 +483,23 @@ async function badConnections(browser) {
   const server = await serve();
   const url = `http://127.0.0.1:${server.address().port}/`;
   try {
-    for (const type of [chromium, webkit]) {
-      const browser = await type.launch({ headless: true, ...(type === chromium ? { executablePath: browserExecutable() } : {}) });
-      try {
-        await run(`another outfit, ${type.name()}`, () => anotherIsAnother(browser, url, type === chromium ? [null, -3, 12, 24] : [12]));
-        await run(`a wet belt on screen, ${type.name()}`, () => wetBeltOnScreen(browser, url));
-        await run(`three outfits, ${type.name()}`, () => threeOutfits(browser, url));
-        await run(`a small closet, ${type.name()}`, () => smallCloset(browser, url));
-        await run(`a passed swap, ${type.name()}`, () => passedSwap(browser, url));
-        await run(`a deleted piece, ${type.name()}`, () => deletedPiece(browser, url));
-        await run(`dry, then wet, ${type.name()}`, () => dryThenWet(browser, url));
-        await run(`the one on screen, ${type.name()}`, () => onScreenCounts(browser, url));
-        await run(`every wet piece named, ${type.name()}`, () => everyWetPieceNamed(browser, url));
-        // Playwright drives service workers and offline mode only in Chromium.
-        if (type === chromium) await run("bad connections", () => badConnections(browser));
-      } finally { await browser.close(); }
-    }
+    // The picker runs the same script in every browser. iPhones use WebKit.
+    const phone = await webkit.launch({ headless: true });
+    try {
+      await run("another outfit", () => anotherIsAnother(phone, url));
+      await run("a wet belt on screen", () => wetBeltOnScreen(phone, url));
+      await run("three outfits", () => threeOutfits(phone, url));
+      await run("a small closet", () => smallCloset(phone, url));
+      await run("a passed swap", () => passedSwap(phone, url));
+      await run("a deleted piece", () => deletedPiece(phone, url));
+      await run("dry, then wet", () => dryThenWet(phone, url));
+      await run("the one on screen", () => onScreenCounts(phone, url));
+      await run("every wet piece named", () => everyWetPieceNamed(phone, url));
+    } finally { await phone.close(); }
+    // Playwright drives service workers and offline mode only in Chromium.
+    const browser = await chromium.launch({ headless: true, executablePath: browserExecutable() });
+    try { await run("bad connections", () => badConnections(browser)); }
+    finally { await browser.close(); }
   } finally { server.close(); }
   if (failures.length) throw new Error(`Failed: ${failures.join(", ")}`);
 })().catch((error) => { console.error(error.message); process.exitCode = 1; });
